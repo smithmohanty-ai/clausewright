@@ -1,0 +1,15 @@
+{
+  "doc_id": "doc-03",
+  "doc_type": "supply_agreement",
+  "trap": "payment_in_words",
+  "fields": {
+    "supplier": "Ostrander Cold Chain Inc.",
+    "effective_date": "2026-10-14",
+    "initial_term_months": 36,
+    "governing_law": "Illinois",
+    "auto_renewal": true,
+    "renewal_notice_days": 90,
+    "payment_terms_days": 60,
+    "liability_cap_usd": 250000
+  }
+}

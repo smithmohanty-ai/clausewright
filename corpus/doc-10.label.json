@@ -1,0 +1,15 @@
+{
+  "doc_id": "doc-10",
+  "doc_type": "supply_agreement",
+  "trap": "longhand_date",
+  "fields": {
+    "supplier": "Wrenfield Corrugated Inc.",
+    "effective_date": "2026-06-11",
+    "initial_term_months": 24,
+    "governing_law": "Delaware",
+    "auto_renewal": true,
+    "renewal_notice_days": 90,
+    "payment_terms_days": 60,
+    "liability_cap_usd": 1000000
+  }
+}

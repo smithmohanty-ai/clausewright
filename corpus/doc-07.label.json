@@ -1,0 +1,15 @@
+{
+  "doc_id": "doc-07",
+  "doc_type": "supply_agreement",
+  "trap": "notice_in_words",
+  "fields": {
+    "supplier": "Halvorsen Pallet Works Inc.",
+    "effective_date": "2026-07-02",
+    "initial_term_months": 12,
+    "governing_law": "Ohio",
+    "auto_renewal": true,
+    "renewal_notice_days": 30,
+    "payment_terms_days": 60,
+    "liability_cap_usd": 250000
+  }
+}

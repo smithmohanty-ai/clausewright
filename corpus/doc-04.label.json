@@ -1,0 +1,15 @@
+{
+  "doc_id": "doc-04",
+  "doc_type": "supply_agreement",
+  "trap": "no_auto_renewal",
+  "fields": {
+    "supplier": "Pell & Wythe Industrial Inc.",
+    "effective_date": "2026-03-05",
+    "initial_term_months": 36,
+    "governing_law": "Oregon",
+    "auto_renewal": false,
+    "renewal_notice_days": null,
+    "payment_terms_days": 45,
+    "liability_cap_usd": 250000
+  }
+}

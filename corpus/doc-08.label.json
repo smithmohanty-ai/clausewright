@@ -1,0 +1,15 @@
+{
+  "doc_id": "doc-08",
+  "doc_type": "supply_agreement",
+  "trap": "amended_notice",
+  "fields": {
+    "supplier": "Corvid Labelworks Inc.",
+    "effective_date": "2026-11-07",
+    "initial_term_months": 36,
+    "governing_law": "Illinois",
+    "auto_renewal": true,
+    "renewal_notice_days": 120,
+    "payment_terms_days": 60,
+    "liability_cap_usd": 750000
+  }
+}

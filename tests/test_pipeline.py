@@ -72,3 +72,14 @@ def test_cost_counts_only_routed_text(corpus, supervisor, meter):
     base = run_baseline("doc-01", text, meter)
     assert sup.tokens_in > 0 and base.tokens_in > 0
     assert sup.cost_usd > 0
+
+
+def test_amendment_that_cannot_apply_goes_to_review(corpus, supervisor):
+    text = (
+        (corpus / "doc-06.txt")
+        .read_text()
+        .replace('replacing "sixty (60) days"', 'replacing "Sixty (60) days"')
+    )
+    f = supervisor.run("doc-06", text).fields["payment_terms_days"]
+    assert f.status == "needs_review"
+    assert "amendment text not found" in f.flag_reason

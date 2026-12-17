@@ -84,15 +84,25 @@ class Meter:
         return t_in, t_out, cost
 
 
-def _amended_clause_text(doc: Document, clause_id: str) -> str | None:
+def _amended_clause_text(doc: Document, clause_id: str) -> tuple[str | None, bool]:
+    """The clause with its amendments applied, and whether every amendment applied.
+
+    An amendment whose old text is not in the clause cannot be applied; the field
+    then goes to review rather than being read from the unamended text.
+    """
     clause = doc.clause(clause_id)
     if clause is None:
-        return None
+        return None, True
     text = clause.text
+    applied = True
     for target, old, new in doc.amendments():
-        if target == clause_id and old in text:
+        if target != clause_id:
+            continue
+        if old in text:
             text = text.replace(old, new)
-    return text
+        else:
+            applied = False
+    return text, applied
 
 
 class Supervisor:
@@ -181,9 +191,10 @@ class Supervisor:
                 continue
             t0 = time.perf_counter()
             clause_id = prior.clause_id or self._clause_for_field(doc, section, name)
-            clause_text = (
-                _amended_clause_text(doc, clause_id) if clause_id else None
-            ) or doc.section_text(section)
+            amended, amendments_applied = (
+                _amended_clause_text(doc, clause_id) if clause_id else (None, True)
+            )
+            clause_text = amended or doc.section_text(section)
             looked_up: list[str] = []
 
             def lookup(section_name: str, _seen=looked_up) -> str:
@@ -192,13 +203,16 @@ class Supervisor:
 
             reading = CAREFUL[name](clause_text, lookup)
             target_text = clause_text + "".join(doc.section_text(s) for s in looked_up)
-            ok = reading.confidence >= manifest["confidence_threshold"]
+            ok = reading.confidence >= manifest["confidence_threshold"] and amendments_applied
+            why = reading.reason or "still unsure"
+            if not amendments_applied:
+                why = "amendment text not found in the clause"
             result.fields[name] = FieldResult(
                 reading.value,
                 "resolved_by_reread" if ok else "needs_review",
                 reading.confidence,
                 clause_id,
-                reason if ok else f"{reason}; {reading.reason or 'still unsure'}",
+                reason if ok else f"{reason}; {why}",
             )
             self._record(
                 result,

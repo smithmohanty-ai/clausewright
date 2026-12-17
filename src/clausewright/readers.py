@@ -130,7 +130,10 @@ def careful_effective_date(text: str, lookup: Lookup) -> Reading:
         return fast
     m = re.search(r"as of the (\d{1,2})(?:st|nd|rd|th) day of ([A-Z][a-z]+), (\d{4})", text)
     if m and m.group(2) in MONTHS:
-        d = date(int(m.group(3)), MONTHS.index(m.group(2)) + 1, int(m.group(1)))
+        try:
+            d = date(int(m.group(3)), MONTHS.index(m.group(2)) + 1, int(m.group(1)))
+        except ValueError:
+            return Reading(None, 0.0, m.group(0), "effective date is not a real date")
         return Reading(d.isoformat(), 0.9, m.group(0))
     return Reading(None, 0.0, reason="effective date still unreadable")
 

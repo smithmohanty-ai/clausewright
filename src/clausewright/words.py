@@ -72,11 +72,9 @@ def to_words(n: int) -> str:
 
 _WORD_VALUES = {w: i for i, w in enumerate(ONES)} | {w: i * 10 for i, w in enumerate(TENS) if w}
 
-# A run of number words, such as "one hundred twenty" or "forty-five".
-NUMBER_WORDS = (
-    r"(?:(?:" + "|".join(sorted(_WORD_VALUES, key=len, reverse=True)) + r"|hundred)"
-    r"(?:[\s-]+(?:" + "|".join(sorted(_WORD_VALUES, key=len, reverse=True)) + r"|hundred))*)"
-)
+# A run of number words, such as "one hundred twenty", "one hundred and twenty" or "forty-five".
+_WORD = "(?:" + "|".join(sorted(_WORD_VALUES, key=len, reverse=True)) + "|hundred)"
+NUMBER_WORDS = r"(?:" + _WORD + r"(?:[\s-]+(?:and\s+)?" + _WORD + r")*)"
 
 
 def from_words(text: str) -> int | None:
@@ -113,4 +111,7 @@ def parse_month_date(text: str) -> date | None:
     m = re.fullmatch(r"([A-Z][a-z]+) (\d{1,2}), (\d{4})", text.strip())
     if not m or m.group(1) not in MONTHS:
         return None
-    return date(int(m.group(3)), MONTHS.index(m.group(1)) + 1, int(m.group(2)))
+    try:
+        return date(int(m.group(3)), MONTHS.index(m.group(1)) + 1, int(m.group(2)))
+    except ValueError:  # "February 30, 2026"
+        return None

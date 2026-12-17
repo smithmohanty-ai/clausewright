@@ -54,3 +54,15 @@ def test_formula_cap_never_auto_accepted():
 def test_no_renewal_means_no_notice():
     r = FAST["renewal_notice_days"]("This Agreement shall not renew automatically.")
     assert r.value is None and r.confidence >= 0.8
+
+
+def test_careful_reads_number_words_with_and():
+    r = CAREFUL["payment_terms_days"]("within one hundred and twenty days of receipt", no_lookup)
+    assert r.value == 120
+
+
+def test_impossible_dates_are_unreadable_not_fatal():
+    fast = FAST["effective_date"]('entered into as of February 30, 2026 (the "Effective Date")')
+    assert fast.value is None and fast.confidence < 0.8
+    careful = CAREFUL["effective_date"]("as of the 30th day of February, 2026", no_lookup)
+    assert careful.value is None and careful.confidence < 0.8

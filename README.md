@@ -34,6 +34,8 @@ uv run clausewright show doc-05       # the ledger trail for one agreement
 
 ## How it works
 
+User journey, flows, state and architecture diagrams, with a storyboard: [docs/diagrams](docs/diagrams/README.md).
+
 ```
 agreement ──► gate ──► segment ──► route ──────────────► fast read ──► flag? ──► careful re-read ──► accepted
               (type)   (sections,   parties-and-term                    │          (one, of the       │

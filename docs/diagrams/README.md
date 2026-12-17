@@ -27,7 +27,7 @@ journey
 ## 2. Extraction flow
 
 ```mermaid
-flowchart LR
+flowchart TD
   A(["Agreement text"]) --> S["Segment into sections,<br/>numbered clauses,<br/>amendments"]
   S --> G{"Gate: title is<br/>SUPPLY AGREEMENT?"}
   G -- no --> X(["rejected"])

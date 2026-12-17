@@ -1,0 +1,12 @@
+{
+  "name": "commercial-terms",
+  "description": "Renewal, notice, payment and liability terms that finance tracks.",
+  "fields": {
+    "auto_renewal": "TERM",
+    "renewal_notice_days": "TERM",
+    "payment_terms_days": "PAYMENT",
+    "liability_cap_usd": "LIMITATION OF LIABILITY"
+  },
+  "confidence_threshold": 0.8,
+  "max_rereads": 1
+}

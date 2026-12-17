@@ -1,0 +1,8 @@
+{
+  "label": "reference rate: replace with your provider's price per million tokens",
+  "input_per_million_usd": 3.0,
+  "output_per_million_usd": 15.0,
+  "chars_per_token": 4,
+  "instruction_tokens_per_call": 150,
+  "output_tokens_per_field": 25
+}

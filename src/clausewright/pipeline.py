@@ -1,0 +1,257 @@
+"""Supervisor, specialists and the single-pass baseline.
+
+The supervisor runs the same fixed steps on every document:
+
+1. gate: is this a supply agreement? If not, reject it before any extraction.
+2. segment: split into sections and clauses; collect amendments.
+3. route: each specialist gets only the sections its manifest points at.
+4. flag: a field is flagged when its reader is unsure or an amendment touches its clause.
+5. re-read: each flagged field gets one targeted re-read of its clause (amendments applied,
+   cross-references followed). Still unsure after that, it goes to a reviewer.
+
+The baseline reads the whole document in one pass with the same fast reader, with no
+routing, flags or re-reads, so the difference measures the design rather than the reader.
+"""
+
+from __future__ import annotations
+
+import json
+import math
+import time
+from dataclasses import dataclass, field
+from importlib import resources
+from pathlib import Path
+
+from .readers import CAREFUL, FAST, Reading
+from .segment import Document, segment
+
+DEFAULT_RATES = {
+    "input_per_million_usd": 3.0,
+    "output_per_million_usd": 15.0,
+    "chars_per_token": 4,
+    "instruction_tokens_per_call": 150,
+    "output_tokens_per_field": 25,
+}
+
+
+@dataclass
+class FieldResult:
+    value: object
+    status: str  # accepted | resolved_by_reread | needs_review
+    confidence: float
+    clause_id: str | None = None
+    flag_reason: str | None = None
+
+
+@dataclass
+class DocResult:
+    doc_id: str
+    status: str  # extracted | rejected
+    fields: dict[str, FieldResult] = field(default_factory=dict)
+    tokens_in: int = 0
+    tokens_out: int = 0
+    cost_usd: float = 0.0
+    ms: float = 0.0
+    steps: list[dict] = field(default_factory=list)
+
+
+def load_manifests() -> list[dict]:
+    folder = resources.files("clausewright") / "manifests"
+    found = [json.loads(p.read_text()) for p in folder.iterdir() if p.name.endswith(".json")]
+    return sorted(found, key=lambda m: m["name"], reverse=True)
+
+
+def load_rates(path: Path | None) -> dict:
+    if path and path.exists():
+        return DEFAULT_RATES | json.loads(path.read_text())
+    return dict(DEFAULT_RATES)
+
+
+class Meter:
+    def __init__(self, rates: dict):
+        self.rates = rates
+
+    def tokens(self, text: str) -> int:
+        return math.ceil(len(text) / self.rates["chars_per_token"])
+
+    def call(self, text: str, n_fields: int) -> tuple[int, int, float]:
+        t_in = self.rates["instruction_tokens_per_call"] + self.tokens(text)
+        t_out = self.rates["output_tokens_per_field"] * n_fields
+        cost = (
+            t_in * self.rates["input_per_million_usd"]
+            + t_out * self.rates["output_per_million_usd"]
+        ) / 1_000_000
+        return t_in, t_out, cost
+
+
+def _amended_clause_text(doc: Document, clause_id: str) -> str | None:
+    clause = doc.clause(clause_id)
+    if clause is None:
+        return None
+    text = clause.text
+    for target, old, new in doc.amendments():
+        if target == clause_id and old in text:
+            text = text.replace(old, new)
+    return text
+
+
+class Supervisor:
+    def __init__(self, manifests: list[dict], meter: Meter, max_rereads: int | None = None):
+        self.manifests = manifests
+        self.meter = meter
+        self.max_rereads = max_rereads
+
+    def _record(self, result: DocResult, step: str, text: str, n_fields: int, t0: float, **kw):
+        t_in, t_out, cost = self.meter.call(text, n_fields) if text else (0, 0, 0.0)
+        ms = (time.perf_counter() - t0) * 1000
+        result.tokens_in += t_in
+        result.tokens_out += t_out
+        result.cost_usd += cost
+        result.steps.append(
+            {
+                "step": step,
+                "tokens_in": t_in,
+                "tokens_out": t_out,
+                "cost_usd": cost,
+                "ms": ms,
+            }
+            | kw
+        )
+
+    def run(self, doc_id: str, text: str) -> DocResult:
+        start = time.perf_counter()
+        result = DocResult(doc_id=doc_id, status="extracted")
+
+        t0 = time.perf_counter()
+        doc = segment(doc_id, text)
+        is_supply = doc.title.strip().upper() == "SUPPLY AGREEMENT"
+        self._record(
+            result,
+            "gate",
+            "",
+            0,
+            t0,
+            pass_="gate",
+            target="title",
+            detail=f"title={doc.title!r} -> {'supply_agreement' if is_supply else 'rejected'}",
+        )
+        if not is_supply:
+            result.status = "rejected"
+            result.ms = (time.perf_counter() - start) * 1000
+            return result
+
+        amended = {target for target, _, _ in doc.amendments()}
+        flagged: list[tuple[dict, str, str, str]] = []
+
+        for manifest in self.manifests:
+            t0 = time.perf_counter()
+            sections = sorted(set(manifest["fields"].values()))
+            routed = "\n".join(doc.section_text(s) for s in sections)
+            threshold = manifest["confidence_threshold"]
+            for name, section in manifest["fields"].items():
+                reading: Reading = FAST[name](doc.section_text(section))
+                clause_id = doc.clause_for(section, reading.evidence)
+                reason = None
+                if reading.confidence < threshold:
+                    reason = reading.reason or "low confidence"
+                elif clause_id in amended:
+                    reason = f"amendment touches {clause_id}"
+                result.fields[name] = FieldResult(
+                    reading.value, "accepted", reading.confidence, clause_id, reason
+                )
+                if reason:
+                    flagged.append((manifest, name, section, reason))
+            self._record(
+                result,
+                "extract",
+                routed,
+                len(manifest["fields"]),
+                t0,
+                specialist=manifest["name"],
+                pass_="fast",
+                target=",".join(sections),
+                detail=f"{len(manifest['fields'])} fields",
+            )
+
+        for manifest, name, section, reason in flagged:
+            limit = manifest["max_rereads"] if self.max_rereads is None else self.max_rereads
+            prior = result.fields[name]
+            if limit < 1:
+                prior.status = "needs_review"
+                continue
+            t0 = time.perf_counter()
+            clause_id = prior.clause_id or self._clause_for_field(doc, section, name)
+            clause_text = (
+                _amended_clause_text(doc, clause_id) if clause_id else None
+            ) or doc.section_text(section)
+            looked_up: list[str] = []
+
+            def lookup(section_name: str, _seen=looked_up) -> str:
+                _seen.append(section_name)
+                return doc.section_text(section_name)
+
+            reading = CAREFUL[name](clause_text, lookup)
+            target_text = clause_text + "".join(doc.section_text(s) for s in looked_up)
+            ok = reading.confidence >= manifest["confidence_threshold"]
+            result.fields[name] = FieldResult(
+                reading.value,
+                "resolved_by_reread" if ok else "needs_review",
+                reading.confidence,
+                clause_id,
+                reason if ok else f"{reason}; {reading.reason or 'still unsure'}",
+            )
+            self._record(
+                result,
+                "reread",
+                target_text,
+                1,
+                t0,
+                specialist=manifest["name"],
+                pass_="careful",
+                target=clause_id or section,
+                detail=f"{name}: {reason}"
+                + (f"; followed {', '.join(looked_up)}" if looked_up else ""),
+            )
+
+        result.ms = (time.perf_counter() - start) * 1000
+        return result
+
+    @staticmethod
+    def _clause_for_field(doc: Document, section: str, name: str) -> str | None:
+        """When the fast reader found nothing, point the re-read at the likeliest clause."""
+        hints = {
+            "effective_date": "as of",
+            "initial_term_months": "initial term",
+            "renewal_notice_days": "renew",
+            "payment_terms_days": "shall pay",
+            "liability_cap_usd": "liability",
+        }
+        hint = hints.get(name, "")
+        for c in doc.sections.get(section, []):
+            if hint and hint in c.text:
+                return c.clause_id
+        return None
+
+
+def run_baseline(doc_id: str, text: str, meter: Meter) -> DocResult:
+    """One pass over the whole document: same fast reader, no routing, no re-read."""
+    start = time.perf_counter()
+    result = DocResult(doc_id=doc_id, status="extracted")
+    for name, reader in FAST.items():
+        reading = reader(text)
+        result.fields[name] = FieldResult(reading.value, "accepted", reading.confidence)
+    t_in, t_out, cost = meter.call(text, len(FAST))
+    result.tokens_in, result.tokens_out, result.cost_usd = t_in, t_out, cost
+    result.ms = (time.perf_counter() - start) * 1000
+    result.steps.append(
+        {
+            "step": "extract",
+            "pass_": "single",
+            "target": "whole document",
+            "tokens_in": t_in,
+            "tokens_out": t_out,
+            "cost_usd": cost,
+            "ms": result.ms,
+        }
+    )
+    return result

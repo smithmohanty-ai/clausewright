@@ -1,0 +1,12 @@
+{
+  "name": "parties-and-term",
+  "description": "Who signed, from when, for how long, under which law.",
+  "fields": {
+    "supplier": "PREAMBLE",
+    "effective_date": "PREAMBLE",
+    "initial_term_months": "TERM",
+    "governing_law": "GOVERNING LAW"
+  },
+  "confidence_threshold": 0.8,
+  "max_rereads": 1
+}

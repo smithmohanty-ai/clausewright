@@ -1,0 +1,77 @@
+# Clausewright
+
+Pull the terms finance tracks out of supply agreements, and say which ones a person should check.
+
+A procurement team with a few hundred supplier agreements needs the same eight facts from each: who the supplier is, when it started, how long it runs, whether it renews on its own, how much notice stops that, how fast invoices are paid, what liability is capped at, and which state's law governs. The facts are easy to read in a clean contract. They hide in real ones: a number written only in words, a term in years, a cap that points at another section, an amendment at the back that changes clause 4.2.
+
+Clausewright reads each agreement with a fixed supervisor and two narrow specialists. Anything a specialist is unsure of gets one targeted re-read of the exact clause. Anything still unsure goes to a person. Every step lands in a SQLite job ledger with its tokens, cost and time.
+
+Phase 1 is a CLI over ten synthetic agreements. Every company and figure is invented; Fernhill Supply Co. is always the buyer.
+
+## Results (seed 7, ten agreements, 80 fields)
+
+| Design | Field accuracy | Sent to review | Escaped errors | Tokens per doc | Est. cost per doc |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Single pass over the whole document | 81.2% | 0 | 15 | 813 | $0.00484 |
+| Supervisor, flags go straight to review | 90.0% | 8 | 0 | 808 | $0.00482 |
+| Supervisor with one targeted re-read | **98.8%** | **1** | **0** | 987 | $0.00560 |
+
+An escaped error is a wrong value that went through with no flag. That is the number that matters: a wrong payment term that nobody looks at costs more than a field a person confirms in ten seconds. The baseline uses the same fast reader as the supervisor, so the gap comes from routing, flags and re-reads, not a better reader. The one field sent to review is a liability cap written as "the greater of $750,000 and the Annual Fees", which by design always goes to a person (DR-002).
+
+Cost is an estimate at the reference rate in `config/rates.json` (tokens = characters / 4), so routing choices show up as cost before a hosted reader is plugged in. The re-reads add about 16% tokens and remove every escaped error.
+
+## Run it
+
+```sh
+uv sync
+uv run clausewright generate          # ten agreements and labels in corpus/ (already committed)
+uv run clausewright run               # extract, flag, re-read, score against labels
+uv run clausewright compare           # baseline against the supervisor
+uv run clausewright show doc-05       # the ledger trail for one agreement
+```
+
+`scripts/demo.sh` runs the 60-second demo, pausing before each step.
+
+## How it works
+
+```
+agreement ──► gate ──► segment ──► route ──────────────► fast read ──► flag? ──► careful re-read ──► accepted
+              (type)   (sections,   parties-and-term                    │          (one, of the       │
+                        clauses,    commercial-terms                    │           exact clause)     └► review
+                        amendments)   (manifests)                       └──────────────────────────────► accepted
+                                                       every step ──► job ledger (SQLite)
+```
+
+1. **Gate.** Only supply agreements go on. Anything else is rejected before extraction.
+2. **Segment.** Split into sections and numbered clauses; parse every amendment into (clause, old text, new text).
+3. **Route.** Each specialist is a JSON manifest (`src/clausewright/manifests/`) that maps each field to the one section it lives in. Specialists get section pointers, never the whole document.
+4. **Flag.** A field is flagged when its reader is under the manifest's confidence threshold, or when an amendment touches the clause its value came from.
+5. **Re-read.** Each flagged field gets one re-read of its clause, with amendments applied and cross-references followed (a cap that says "the Annual Fees" pulls in the Pricing section, and only that). Still unsure, it goes to review. No loops.
+6. **Ledger.** `jobs`, `documents`, `subtasks` and `fields` tables record every step, the clause each value came from and why anything was flagged.
+
+The readers in phase 1 are deterministic, so the demo and CI run offline with no keys. A hosted reader implements the same interface (`readers.py`) in phase 3.
+
+## Failure modes covered
+
+| Trap in the agreement | What happens |
+| --- | --- |
+| Payment days written only in words ("forty-five days") | Fast reader flags it; re-read parses the words |
+| Initial term in years | Read as months |
+| No automatic renewal | Renewal false, notice period empty, no flag |
+| Liability cap points at the Annual Fees | Flagged; re-read follows the pointer to Pricing |
+| Amendment changes clause 4.2 or 2.2 | Flagged because the clause is amended; re-read applies the amendment |
+| Notice period written only in words | Flagged; re-read parses the words |
+| Cap is "the greater of" a floor and fees | Always sent to review |
+| Effective date written longhand ("the 3rd day of June, 2026") | Flagged; re-read parses it |
+| A definition with its own "within twenty (20) days" before the payment clause | Routing keeps it away from the payment field; the whole-document baseline reads it as the payment term |
+| A document that is not a supply agreement | Rejected at the gate |
+
+Evals and the case for each trap: `docs/evals.md`. Decisions: `docs/decisions/`.
+
+## Not in phase 1
+
+More document types, real files and OCR, a hosted reader, a per-document review screen (phase 2), 25 or more labelled agreements and a small against large reader comparison (phase 3).
+
+## License
+
+Apache-2.0

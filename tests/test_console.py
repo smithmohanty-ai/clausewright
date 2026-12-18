@@ -38,7 +38,8 @@ def test_record_runs_every_step_in_a_scratch_folder(tmp_path):
     assert len(rec["steps"]) == len(console.STEPS)
     assert rec["ok"], [(s["title"], s["exit_code"], s["output"][-300:]) for s in rec["steps"]]
     assert any(s["files"] for s in rec["steps"])  # the run writes its ledger
-    assert not (tmp_path / console.STATE_DIR / "ledger.db").exists()  # but not into the checkout
+    state = tmp_path / console.STATE_DIR  # but nothing lands in the checkout except the record
+    assert [p.name for p in state.iterdir()] == ["console"]
     saved = c.history("recordings")
     assert saved[0]["id"] == rec["id"]
     assert c.load("recordings", rec["id"])["steps"][0]["title"] == console.STEPS[0].title

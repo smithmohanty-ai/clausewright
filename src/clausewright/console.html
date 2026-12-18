@@ -65,7 +65,7 @@
   .steps .n { font-weight: 700; color: var(--muted); font-variant-numeric: tabular-nums; }
   .steps .t { font-weight: 600; } .steps .c { color: var(--muted); font-size: 12px; font-family: ui-monospace, monospace; }
   .term { background: #0b0f14; color: #d4d4d8; margin: 0; padding: 14px 16px; min-height: 320px; max-height: 560px;
-          overflow: auto; white-space: pre; }
+          overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
   .term .cmd { color: #5eead4; }
   .files { padding: 10px 14px; color: var(--muted); font-size: 12px; }
   .files code { color: var(--ink); }
@@ -162,15 +162,23 @@ document.querySelectorAll("nav button").forEach((b) => b.addEventListener("click
 
 // tests
 function renderTests(r) {
-  const pct = r.total ? Math.round((r.passed / r.total) * 100) : 0;
+  const ran = r.total - r.skipped;
+  const pct = ran ? Math.round((r.passed / ran) * 100) : 0;
   const cases = new Set(r.cases.filter((c) => c.case).map((c) => c.case));
   $("test-tiles").innerHTML =
     tile("Passed", r.passed, "ok") + tile("Failed", r.failed, r.failed ? "bad" : "") +
     tile("Skipped", r.skipped) + tile("Pass rate", pct + "%", r.failed ? "bad" : "ok") +
     (cases.size ? tile("Eval cases covered", cases.size) : "") + tile("Wall time", ms(r.wall_ms));
+  const caseRows = {};
+  r.cases.filter((c) => c.case).forEach((c) => (caseRows[c.case] ||= []).push(c));
+  const caseCard = Object.keys(caseRows).length ? `<div class="card" data-testid="eval-cases"><h2>Eval cases
+    <span class="count">${Object.keys(caseRows).length} cases covered by tests</span></h2><div style="padding:12px 14px;display:flex;flex-wrap:wrap;gap:8px">
+    ${Object.entries(caseRows).sort().map(([id, list]) => { const bad = list.some((c) => c.status === "failed");
+      return `<span class="chip ${bad ? "bad" : "ok"}" title="${esc(list.map((c) => c.name).join(", "))}">${esc(id)} ${bad ? "fail" : "pass"}${list.length > 1 ? " ×" + list.length : ""}</span>`; }).join("")}
+    </div></div>` : "";
   const byFile = {};
   r.cases.forEach((c) => (byFile[c.file] ||= []).push(c));
-  $("test-files").innerHTML = Object.entries(byFile).map(([file, list]) => {
+  $("test-files").innerHTML = caseCard + Object.entries(byFile).map(([file, list]) => {
     const failed = list.filter((c) => c.status === "failed").length;
     const rows = list.map((c) => `<tr>
       <td>${chip(c.status === "passed" ? "ok" : c.status === "failed" ? "bad" : "idle", c.status)}</td>

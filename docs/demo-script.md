@@ -23,10 +23,24 @@ Setup: browser at 125% zoom, 1440 wide. `rm -rf .clausewright && uv run clausewr
 
 | Time | On screen | Say |
 | ---- | --------- | --- |
-| 0:00 | doc-09 open, contract left, fields right | "Ten supply agreements went through the pipeline. Nine were fully resolved; one needs a person." |
+| 0:00 | doc-09 open, contract left, fields right | "Twenty-five supply agreements went through the pipeline. Six fields across them need a person; nothing wrong went through unflagged." |
 | 0:08 | Click `payment_terms_days` | "Every field points at the clause it came from. Click it, the clause lights up." |
 | 0:15 | Open doc-06, flags panel | "Here an amendment changed the payment clause. The fast pass read 60; the targeted re-read applied the amendment and read 90. Both are kept." |
 | 0:27 | Back to doc-09, `liability_cap_usd` | "This cap is a formula, so the pipeline refused to guess and sent it to review." |
 | 0:35 | Correct, type the value and a note, Save | "The reviewer corrects it. That is a new ledger event; the extraction is never overwritten." |
 | 0:45 | History line under the field | "Who, when, from what, to what, and why." |
 | 0:50 | Job tree tab | "And the whole job: every document, every subtask, tokens and cost." |
+
+# Phase 3 demo: what scanning and pagination do to contracts (about 90 seconds)
+
+Setup: `uv run clausewright compare`, then `uv run clausewright serve`.
+
+| Time | On screen | Say |
+| ---- | --------- | --- |
+| 0:00 | Compare table | "Twenty-five agreements. The single pass lets 37 wrong values through. The supervisor lets none through and sends 6 fields to a person." |
+| 0:12 | doc-13, `liability_cap_usd` | "This page was scanned. OCR turned $500,000 into $SOO,OOO. The re-read can repair the figure, but nothing in the clause confirms it in words, so a person checks it." |
+| 0:28 | doc-13, `payment_terms_days` | "Same page, but here the words say sixty, so the repaired figure is confirmed and accepted." |
+| 0:40 | doc-14, `payment_terms_days` | "Words say thirty, figure says 60. The single pass read 60. We send it to a person." |
+| 0:52 | doc-15 | "This page was rotated with no text layer. The two fields on it go to review with the page named. No re-read is spent on empty text." |
+| 1:05 | `uv run pytest -q -k "timeout or invented"` | "If the hosted reader times out, the local reader answers. If a reader invents a number the contract never states, it is not accepted." |
+| 1:20 | README hosted reader section | "Live numbers for a small against a large reader are the next step; the harness is ready." |

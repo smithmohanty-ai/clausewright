@@ -6,25 +6,27 @@ A procurement team with a few hundred supplier agreements needs the same eight f
 
 Clausewright reads each agreement with a fixed supervisor and two narrow specialists. Anything a specialist is unsure of gets one targeted re-read of the exact clause. Anything still unsure goes to a person. Every step lands in a SQLite job ledger with its tokens, cost and time.
 
-Phase 1 is a CLI over ten synthetic agreements. Every company and figure is invented; Fernhill Supply Co. is always the buyer.
+It runs over 25 synthetic agreements with labels. Every company and figure is invented; Fernhill Supply Co. is always the buyer. The first ten carry the clean-text traps; the next five carry what pagination and scanning do to text (a clause cut by a page break, two amendments to one clause, an OCR page, a figure that disagrees with its words, a rotated page with no text layer); the last ten repeat the cycle with other figures.
 
-## Results (seed 7, ten agreements, 80 fields)
+## Results (seed 7, 25 agreements, 200 fields)
 
 | Design | Field accuracy | Sent to review | Escaped errors | Tokens per doc | Est. cost per doc |
 | --- | ---: | ---: | ---: | ---: | ---: |
-| Single pass over the whole document | 81.2% | 0 | 15 | 813 | $0.00484 |
-| Supervisor, flags go straight to review | 90.0% | 8 | 0 | 808 | $0.00482 |
-| Supervisor with one targeted re-read | **98.8%** | **1** | **0** | 987 | $0.00560 |
+| Single pass over the whole document | 81.5% | 0 | 37 | 812 | $0.00484 |
+| Supervisor, flags go straight to review | 89.0% | 22 | 0 | 805 | $0.00482 |
+| Supervisor with one targeted re-read | **97.0%** | **6** | **0** | 979 | $0.00558 |
 
-An escaped error is a wrong value that went through with no flag. That is the number that matters: a wrong payment term that nobody looks at costs more than a field a person confirms in ten seconds. The baseline uses the same fast reader as the supervisor, so the gap comes from routing, flags and re-reads, not a better reader. The one field sent to review is a liability cap written as "the greater of $750,000 and the Annual Fees", which by design always goes to a person (DR-002).
+An escaped error is a wrong value that went through with no flag. That is the number that matters: a wrong payment term that nobody looks at costs more than a field a person confirms in ten seconds. The baseline uses the same fast reader as the supervisor, so the gap comes from routing, flags and re-reads, not a better reader.
 
-Cost is an estimate at the reference rate in `config/rates.json` (tokens = characters / 4), so routing choices show up as cost before a hosted reader is plugged in. The re-reads add about 16% tokens and remove every escaped error.
+The 6 fields sent to review are exactly the 6 the labels say a person must see (`expect_review` in each label, checked by a test): two formula caps (DR-002), an OCR cap with no words to confirm the figure, a payment term whose words and figure disagree, and the two fields on the unreadable page. None of the 6 is a miss; each is a case where accepting any value would be a guess.
+
+Cost is an estimate at the reference rate in `config/rates.json` (tokens = characters / 4), so routing choices show up as cost before a hosted reader is plugged in. The re-reads add about 22% tokens and remove every escaped error. Local runs take under 1 ms per document; a hosted reader adds one call per flagged field (16 of 200 fields here).
 
 ## Run it
 
 ```sh
 uv sync
-uv run clausewright generate          # ten agreements and labels in corpus/ (already committed)
+uv run clausewright generate          # 25 agreements and labels in corpus/ (already committed)
 uv run clausewright run               # extract, flag, re-read, score against labels
 uv run clausewright compare           # baseline against the supervisor
 uv run clausewright show doc-05       # the ledger trail for one agreement
@@ -97,7 +99,18 @@ agreement ──► gate ──► segment ──► route ───────
 5. **Re-read.** Each flagged field gets one re-read of its clause, with amendments applied and cross-references followed (a cap that says "the Annual Fees" pulls in the Pricing section, and only that). Still unsure, it goes to review. No loops.
 6. **Ledger.** `jobs`, `documents`, `subtasks` and `fields` tables record every step, the clause each value came from and why anything was flagged.
 
-The readers in phase 1 are deterministic, so the demo and CI run offline with no keys. A hosted reader implements the same interface (`readers.py`) in phase 3.
+The default readers are deterministic, so the demo and CI run offline with no keys.
+
+## Hosted reader
+
+`src/clausewright/hosted.py` implements the careful-reader interface against any chat-completions endpoint. It sees only the clause being re-read, must copy its evidence from that clause, and sits first in a re-read chain with the local reader behind it. Every answer still goes through the supervisor's checks (grounded in the text, words agree with figures, OCR figures confirmed by words), so a better reader can lower review counts but cannot add escaped errors without a test failing. Decision: [DR-003](docs/decisions/DR-003-hosted-reader-behind-checks.md).
+
+```sh
+export CLAUSEWRIGHT_READER_BASE_URL=https://...  CLAUSEWRIGHT_READER_MODEL=...  CLAUSEWRIGHT_READER_API_KEY=...
+uv run clausewright compare --reader hosted --reread-timeout 20     # adds a supervisor-hosted row
+```
+
+Small against large reader: run the line above once per model and compare the `supervisor-hosted` rows. **Not run yet**: it needs a configured endpoint. Keys stay in the shell or a secret manager, never in the repo.
 
 ## Failure modes covered
 
@@ -113,12 +126,19 @@ The readers in phase 1 are deterministic, so the demo and CI run offline with no
 | Effective date written longhand ("the 3rd day of June, 2026") | Flagged; re-read parses it |
 | A definition with its own "within twenty (20) days" before the payment clause | Routing keeps it away from the payment field; the whole-document baseline reads it as the payment term |
 | A document that is not a supply agreement | Rejected at the gate |
+| A clause cut by a page break and footer | Footer dropped, the rest joined to the clause |
+| Two amendments to the same clause | Applied in order; the last one wins |
+| A page whose text came from OCR (`$SOO,OOO`, `(6O)`) | Every field on it is flagged; the re-read repairs figures, accepts only when words confirm the figure, else review |
+| Words and figure disagree ("thirty (60) days") | Always sent to review; the baseline reads 60 |
+| A rotated page with no text layer | Its fields go to review with the page named; no re-read is spent on empty text |
+| A re-read reader times out or is down | Falls back to the local reader; if every reader fails, review. Never a silent value |
+| A reader returns a value the agreement never states | Not accepted: every value is checked against the full text first |
 
 Evals and the case for each trap: `docs/evals.md`. Decisions: `docs/decisions/`.
 
 ## Not built yet
 
-More document types, real files and OCR, a hosted reader, 25 or more labelled agreements and a small against large reader comparison (phase 3).
+Live numbers for the hosted reader and the small against large comparison (built, needs an endpoint). Real PDF and image input with an OCR engine; the corpus simulates OCR output as text. More document types.
 
 ## License
 

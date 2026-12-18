@@ -41,6 +41,8 @@ class FieldResult:
     confidence: float
     clause_id: str | None = None
     flag_reason: str | None = None
+    first_value: object = None  # what the fast pass read, kept when a re-read replaces it
+    first_confidence: float | None = None
 
 
 @dataclass
@@ -213,6 +215,8 @@ class Supervisor:
                 reading.confidence,
                 clause_id,
                 reason if ok else f"{reason}; {why}",
+                first_value=prior.value,
+                first_confidence=prior.confidence,
             )
             self._record(
                 result,

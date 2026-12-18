@@ -47,9 +47,30 @@ CREATE TABLE IF NOT EXISTS fields (
     confidence  REAL,
     clause_id   TEXT,
     flag_reason TEXT,
+    first_value_json TEXT,
+    first_confidence REAL,
     PRIMARY KEY (job_id, doc_id, field)
 );
+CREATE TABLE IF NOT EXISTS reviews (
+    review_id     INTEGER PRIMARY KEY AUTOINCREMENT,
+    job_id        INTEGER NOT NULL,
+    doc_id        TEXT NOT NULL,
+    field         TEXT NOT NULL,
+    action        TEXT NOT NULL CHECK (action IN ('accept', 'correct')),
+    value_json    TEXT,
+    previous_json TEXT,
+    reviewer      TEXT NOT NULL,
+    note          TEXT,
+    at            TEXT NOT NULL
+);
+CREATE TRIGGER IF NOT EXISTS reviews_no_update BEFORE UPDATE ON reviews
+BEGIN SELECT RAISE(ABORT, 'reviews are append-only'); END;
+CREATE TRIGGER IF NOT EXISTS reviews_no_delete BEFORE DELETE ON reviews
+BEGIN SELECT RAISE(ABORT, 'reviews are append-only'); END;
 """
+
+# Columns added after phase 1; older ledgers get them on open.
+_ADDED = {"fields": [("first_value_json", "TEXT"), ("first_confidence", "REAL")]}
 
 
 class Ledger:
@@ -58,6 +79,12 @@ class Ledger:
         self.db = sqlite3.connect(path)
         self.db.row_factory = sqlite3.Row
         self.db.executescript(SCHEMA)
+        for table, cols in _ADDED.items():
+            have = {r[1] for r in self.db.execute(f"PRAGMA table_info({table})")}
+            for name, kind in cols:
+                if name not in have:
+                    self.db.execute(f"ALTER TABLE {table} ADD COLUMN {name} {kind}")
+        self.db.commit()
 
     def start_job(self, mode: str, corpus: str, started_at: str) -> int:
         cur = self.db.execute(
@@ -88,7 +115,9 @@ class Ledger:
 
     def field(self, job_id: int, doc_id: str, name: str, result) -> None:
         self.db.execute(
-            "INSERT INTO fields VALUES (?,?,?,?,?,?,?,?)",
+            "INSERT INTO fields (job_id, doc_id, field, value_json, status, confidence,"
+            " clause_id, flag_reason, first_value_json, first_confidence)"
+            " VALUES (?,?,?,?,?,?,?,?,?,?)",
             (
                 job_id,
                 doc_id,
@@ -98,6 +127,8 @@ class Ledger:
                 result.confidence,
                 result.clause_id,
                 result.flag_reason,
+                None if result.first_confidence is None else json.dumps(result.first_value),
+                result.first_confidence,
             ),
         )
 
@@ -132,3 +163,59 @@ class Ledger:
             (job_id, doc_id),
         ).fetchall()
         return subs, fields
+
+    # ---- review (phase 2) ----------------------------------------------------------
+
+    def jobs(self) -> list[sqlite3.Row]:
+        return self.db.execute(
+            "SELECT j.*, COUNT(d.doc_id) AS documents, COALESCE(SUM(d.cost_usd), 0) AS cost_usd"
+            " FROM jobs j LEFT JOIN documents d USING (job_id) GROUP BY j.job_id"
+            " ORDER BY j.job_id DESC"
+        ).fetchall()
+
+    def job(self, job_id: int) -> sqlite3.Row | None:
+        return self.db.execute("SELECT * FROM jobs WHERE job_id = ?", (job_id,)).fetchone()
+
+    def documents(self, job_id: int) -> list[sqlite3.Row]:
+        return self.db.execute(
+            "SELECT * FROM documents WHERE job_id = ? ORDER BY doc_id", (job_id,)
+        ).fetchall()
+
+    def reviews(self, job_id: int, doc_id: str | None = None) -> list[sqlite3.Row]:
+        q = "SELECT * FROM reviews WHERE job_id = ?"
+        args: tuple = (job_id,)
+        if doc_id:
+            q += " AND doc_id = ?"
+            args += (doc_id,)
+        return self.db.execute(q + " ORDER BY review_id", args).fetchall()
+
+    def add_review(
+        self,
+        job_id: int,
+        doc_id: str,
+        field: str,
+        action: str,
+        value,
+        previous,
+        reviewer: str,
+        note: str | None,
+        at: str,
+    ) -> int:
+        """Append a reviewer decision. The extracted field row is never changed."""
+        cur = self.db.execute(
+            "INSERT INTO reviews (job_id, doc_id, field, action, value_json, previous_json,"
+            " reviewer, note, at) VALUES (?,?,?,?,?,?,?,?,?)",
+            (
+                job_id,
+                doc_id,
+                field,
+                action,
+                json.dumps(value),
+                json.dumps(previous),
+                reviewer,
+                note,
+                at,
+            ),
+        )
+        self.db.commit()
+        return int(cur.lastrowid)

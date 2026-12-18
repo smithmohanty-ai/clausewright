@@ -17,6 +17,7 @@ AMENDMENT = re.compile(r'Section (\d+\.\d+) is amended by replacing "(.+?)" with
 class Clause:
     clause_id: str
     text: str
+    line: int = -1  # 0-based line number in the source text, for the review screen
 
 
 @dataclass
@@ -61,7 +62,7 @@ def segment(doc_id: str, text: str) -> Document:
     current = "PREAMBLE"
     doc.sections[current] = []
     preamble_n = 0
-    for ln in lines:
+    for i, ln in enumerate(lines):
         if not ln or ln == title:
             continue
         h = HEADING.match(ln)
@@ -71,8 +72,18 @@ def segment(doc_id: str, text: str) -> Document:
             continue
         m = CLAUSE.match(ln)
         if m:
-            doc.sections[current].append(Clause(m.group(1), m.group(2)))
+            doc.sections[current].append(Clause(m.group(1), m.group(2), i))
         else:
             preamble_n += 1
-            doc.sections[current].append(Clause(f"{current[:1]}{preamble_n}", ln))
+            doc.sections[current].append(Clause(f"{current[:1]}{preamble_n}", ln, i))
     return doc
+
+
+def clause_lines(doc: Document) -> dict[int, tuple[str, str]]:
+    """Line number to (section, clause id), for every clause in the document."""
+    return {
+        c.line: (name, c.clause_id)
+        for name, clauses in doc.sections.items()
+        for c in clauses
+        if c.line >= 0
+    }

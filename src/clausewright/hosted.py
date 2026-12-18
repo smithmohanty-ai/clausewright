@@ -24,7 +24,25 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from .generate import FIELDS
-from .readers import Reading
+from .readers import Reading, grounded
+
+MIN_EVIDENCE = 8  # characters; a bare "45" or "Ohio" proves nothing about the clause
+INT_FIELDS = {
+    "initial_term_months",
+    "renewal_notice_days",
+    "payment_terms_days",
+    "liability_cap_usd",
+}
+STR_FIELDS = {"supplier", "effective_date", "governing_law"}
+
+
+def _right_type(name: str, value: object) -> bool:
+    if name == "auto_renewal":
+        return isinstance(value, bool)
+    if name in INT_FIELDS:
+        return isinstance(value, int) and not isinstance(value, bool) and value >= 0
+    return isinstance(value, str) and 0 < len(value) <= 200
+
 
 PREFIX = "CLAUSEWRIGHT_READER_"
 
@@ -123,9 +141,16 @@ class HostedReader:
             evidence = str(answer.get("evidence", ""))
         except (KeyError, IndexError, TypeError, ValueError) as exc:
             raise ReaderCallError("reply is not the JSON asked for") from exc
-        if value is not None and (not evidence or evidence not in clause):
+        if value is None:
+            return Reading(None, 0.0, "", "hosted reader found no value")
+        if not _right_type(name, value):
+            return Reading(None, 0.0, evidence[:80], f"value has the wrong type for {name}")
+        if len(evidence) < MIN_EVIDENCE or evidence not in clause:
             # Evidence that is not in the clause means the value cannot be trusted.
             return Reading(None, 0.0, evidence[:80], "evidence not found in the clause")
+        if not grounded(name, value, evidence):
+            # The quoted words must themselves state the value, not just sit nearby.
+            return Reading(None, 0.0, evidence[:80], "evidence does not state the value")
         return Reading(value, max(0.0, min(conf, 1.0)), evidence)
 
     def careful(self) -> dict[str, Callable]:

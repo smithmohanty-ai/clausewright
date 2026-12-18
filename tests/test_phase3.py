@@ -240,3 +240,21 @@ def test_run_with_hosted_reader_and_no_config_exits_cleanly(tmp_path, monkeypatc
         monkeypatch.delenv(k, raising=False)
     with pytest.raises(SystemExit, match="CLAUSEWRIGHT_READER_BASE_URL"):
         main(["run", "--reader", "hosted", "--ledger", str(tmp_path / "l.db")])
+
+
+def test_hosted_reader_rejects_wrong_types_and_evidence_that_does_not_state_the_value():
+    clause = "Buyer shall pay each undisputed invoice within forty-five (45) days of receipt."
+    wrong_type = hosted({"value": "45", "confidence": 0.9, "evidence": "within forty-five (45)"})
+    assert wrong_type.read("payment_terms_days", clause).value is None
+    other_value = hosted({"value": 90, "confidence": 0.9, "evidence": "within forty-five (45)"})
+    r = other_value.read("payment_terms_days", clause)
+    assert r.value is None and r.reason == "evidence does not state the value"
+    too_short = hosted({"value": 45, "confidence": 0.9, "evidence": "45"})
+    assert too_short.read("payment_terms_days", clause).value is None
+    renewal = hosted({"value": "yes", "confidence": 0.9, "evidence": "shall automatically renew"})
+    assert renewal.read("auto_renewal", "This Agreement shall automatically renew.").value is None
+
+
+def test_grounding_needs_whole_words_for_names():
+    assert not grounded("governing_law", "York", "laws of the State of New Yorkshire")
+    assert grounded("governing_law", "New York", "laws of the State of New York.")

@@ -257,4 +257,5 @@ def grounded(name: str, value: object, text: str) -> bool:
         except ValueError:
             return False
         return str(d.year) in text and MONTHS[d.month - 1] in text
-    return str(value) in text
+    # A name must appear as whole words, not inside a longer word.
+    return re.search(rf"(?<!\w){re.escape(str(value))}(?!\w)", text) is not None

@@ -14,7 +14,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from datetime import date
 
-from .words import MONTHS, NUMBER_WORDS, from_words, parse_month_date
+from .words import MONTHS, NUMBER_WORDS, from_words, parse_month_date, to_words
 
 
 @dataclass
@@ -200,3 +200,61 @@ CAREFUL: dict[str, Callable[[str, Lookup], Reading]] = {
     "payment_terms_days": careful_payment_terms_days,
     "liability_cap_usd": careful_liability_cap_usd,
 }
+
+
+# ------------------------------------------------------- checks on the text itself
+
+_PAIR = re.compile(r"\b(" + NUMBER_WORDS + r") \((\d+)\)", flags=re.IGNORECASE)
+_OCR_FIGURE = re.compile(r"\(([\dOlIS]{1,4})\)|\$([\d,OlIS]+\d?)")
+_OCR_DIGITS = str.maketrans({"O": "0", "l": "1", "I": "1", "S": "5"})
+
+
+def figure_conflicts(text: str) -> list[str]:
+    """Every "words (figure)" pair where the words and the figure disagree."""
+    found = []
+    for m in _PAIR.finditer(text):
+        words = from_words(m.group(1))
+        if words is not None and words != int(m.group(2)):
+            found.append(f"{m.group(1)} ({m.group(2)})")
+    return found
+
+
+def repair_ocr(text: str) -> str:
+    """Undo the usual OCR swaps inside figures and dollar amounts only."""
+
+    def fix(m: re.Match) -> str:
+        return m.group(0).translate(_OCR_DIGITS)
+
+    return _OCR_FIGURE.sub(fix, text)
+
+
+def confirmed_by_words(value: object, text: str) -> bool:
+    """True when a number is also written out in words in the same text."""
+    if not isinstance(value, int) or isinstance(value, bool) or not 0 <= value < 1000:
+        return False
+    return re.search(rf"\b{re.escape(to_words(value))}\b", text, re.IGNORECASE) is not None
+
+
+def grounded(name: str, value: object, text: str) -> bool:
+    """Is a value backed by the document text? A guard against a reader, above all a
+    hosted one, returning a figure or a name that the agreement never states."""
+    if value is None or isinstance(value, bool):
+        return True
+    low = text.lower()
+    if isinstance(value, int):
+        candidates = {value}
+        if name == "initial_term_months" and value % 12 == 0:
+            candidates.add(value // 12)
+        for n in candidates:
+            if re.search(rf"(?<![\d,]){n}(?![\d,])", text) or f"{n:,}" in text:
+                return True
+            if n < 1000 and re.search(rf"\b{re.escape(to_words(n))}\b", low):
+                return True
+        return False
+    if name == "effective_date":
+        try:
+            d = date.fromisoformat(str(value))
+        except ValueError:
+            return False
+        return str(d.year) in text and MONTHS[d.month - 1] in text
+    return str(value) in text

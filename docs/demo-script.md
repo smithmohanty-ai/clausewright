@@ -16,3 +16,17 @@ Setup: terminal at 120 columns, font 16 pt or larger, dark theme, repo root. Run
 
 - Trim to about 60 seconds; keep the totals line of `run` and the `compare` table on screen for at least 2 seconds each.
 - Upload the video as an asset on a GitHub release (for example `v0.0.1-demo`), or drag it into the README editor on GitHub. Video files are in `.gitignore` and stay out of git history.
+
+# Phase 2 demo: review screen (about 60 seconds)
+
+Setup: browser at 125% zoom, 1440 wide. `rm -rf .clausewright && uv run clausewright run`, build the page once (`pnpm -C ui install && pnpm -C ui build`), `uv run clausewright serve`, open http://127.0.0.1:8771/.
+
+| Time | On screen | Say |
+| ---- | --------- | --- |
+| 0:00 | doc-09 open, contract left, fields right | "Ten supply agreements went through the pipeline. Nine were fully resolved; one needs a person." |
+| 0:08 | Click `payment_terms_days` | "Every field points at the clause it came from. Click it, the clause lights up." |
+| 0:15 | Open doc-06, flags panel | "Here an amendment changed the payment clause. The fast pass read 60; the targeted re-read applied the amendment and read 90. Both are kept." |
+| 0:27 | Back to doc-09, `liability_cap_usd` | "This cap is a formula, so the pipeline refused to guess and sent it to review." |
+| 0:35 | Correct, type the value and a note, Save | "The reviewer corrects it. That is a new ledger event; the extraction is never overwritten." |
+| 0:45 | History line under the field | "Who, when, from what, to what, and why." |
+| 0:50 | Job tree tab | "And the whole job: every document, every subtask, tokens and cost." |

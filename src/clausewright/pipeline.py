@@ -227,8 +227,10 @@ class Supervisor:
                     reason = "words and figure disagree: " + ", ".join(
                         figure_conflicts(clause.text)
                     )
-                elif not grounded(name, reading.value, text):
-                    reason = "value not found in the document text"
+                elif not grounded(name, reading.value, doc.section_text(section)):
+                    # Ground against the section the reader was given, not the whole
+                    # contract: a figure stated elsewhere does not support this field.
+                    reason = "value not found in its section"
                 result.fields[name] = FieldResult(
                     reading.value, "accepted", reading.confidence, clause_id, reason
                 )
@@ -285,8 +287,8 @@ class Supervisor:
                 ok = False
             elif ok and ocr and not confirmed_by_words(reading.value, clause_text):
                 ok, why = False, "OCR figure with no words to confirm it"
-            elif ok and not grounded(name, reading.value, repair_ocr(text) if ocr else text):
-                ok, why = False, "value not found in the document text"
+            elif ok and not grounded(name, reading.value, target_text):
+                ok, why = False, "value not found in the clause or the sections it cited"
             result.fields[name] = FieldResult(
                 reading.value,
                 "resolved_by_reread" if ok else "needs_review",

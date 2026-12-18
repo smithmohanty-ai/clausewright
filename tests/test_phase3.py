@@ -142,7 +142,27 @@ def test_invented_value_from_a_reader_is_not_accepted(meter):
     liar["payment_terms_days"] = lambda t, lookup: Reading(37, 0.99, "within thirty-seven")
     sup = Supervisor(load_manifests(), meter, careful=[("liar", liar)])
     f = sup.run(doc_id, text).fields["payment_terms_days"]
-    assert f.status == "needs_review" and "not found in the document text" in f.flag_reason
+    assert f.status == "needs_review" and "not found in the clause" in f.flag_reason
+
+
+def test_value_stated_elsewhere_in_the_contract_does_not_ground_a_field(meter):
+    """A figure from another clause must not support this field."""
+    import re as _re
+
+    doc_id, text = doc_with("payment_in_words")
+    manifest = next(m for m in load_manifests() if "payment_terms_days" in m["fields"])
+    own = segment(doc_id, text).section_text(manifest["fields"]["payment_terms_days"])
+    elsewhere = next(
+        int(n)
+        for n in _re.findall(r"(?<![\d,])(\d{2,3})(?![\d,])", text)
+        if not grounded("payment_terms_days", int(n), own)
+    )
+    liar = dict(CAREFUL)
+    liar["payment_terms_days"] = lambda t, lookup: Reading(elsewhere, 0.99, str(elsewhere))
+    sup = Supervisor(load_manifests(), meter, careful=[("liar", liar)])
+    f = sup.run(doc_id, text).fields["payment_terms_days"]
+    assert grounded("payment_terms_days", elsewhere, text)  # in the contract ...
+    assert f.status == "needs_review"  # ... but not in the clause, so a person sees it
 
 
 # DOC-08: fallback when the re-read reader times out or fails

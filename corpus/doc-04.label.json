@@ -11,5 +11,6 @@
     "renewal_notice_days": null,
     "payment_terms_days": 45,
     "liability_cap_usd": 250000
-  }
+  },
+  "expect_review": []
 }

@@ -1,0 +1,16 @@
+{
+  "doc_id": "doc-17",
+  "doc_type": "supply_agreement",
+  "trap": "term_in_years",
+  "fields": {
+    "supplier": "Halvorsen Pallet Works Inc.",
+    "effective_date": "2026-02-28",
+    "initial_term_months": 24,
+    "governing_law": "Delaware",
+    "auto_renewal": true,
+    "renewal_notice_days": 60,
+    "payment_terms_days": 60,
+    "liability_cap_usd": 1000000
+  },
+  "expect_review": []
+}

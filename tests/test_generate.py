@@ -20,11 +20,17 @@ def test_committed_corpus_matches_generator(tmp_path):
         assert f.read_text() == (committed / f.name).read_text(), f.name
 
 
-def test_every_trap_appears_once(corpus):
+def test_every_trap_appears_once_in_the_first_ten(corpus):
     labels = [json.loads(p.read_text()) for p in sorted(corpus.glob("*.label.json"))]
-    assert sorted(lbl["trap"] for lbl in labels) == sorted(TRAPS)
+    assert sorted(lbl["trap"] for lbl in labels) == sorted(TRAPS[:10])
     for lbl in labels:
         assert list(lbl["fields"]) == FIELDS
+
+
+def test_committed_corpus_has_25_agreements_and_every_trap():
+    labels = [json.loads(p.read_text()) for p in sorted((ROOT / "corpus").glob("*.label.json"))]
+    assert len(labels) == 25
+    assert {lbl["trap"] for lbl in labels} == set(TRAPS)
 
 
 def test_buyer_is_always_fernhill(corpus):

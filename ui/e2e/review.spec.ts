@@ -118,8 +118,8 @@ test("W2-5: job tree shows every document, its subtasks and cost", async ({
 }) => {
   await page.goto("/?tab=tree");
   const tree = page.getByTestId("job-tree");
-  await expect(tree.locator('[data-testid^="tree-doc-"]')).toHaveCount(10);
-  await expect(page.getByTestId("stat-Documents")).toHaveText("10");
+  await expect(tree.locator('[data-testid^="tree-doc-"]')).toHaveCount(25);
+  await expect(page.getByTestId("stat-Documents")).toHaveText("25");
   await expect(page.getByTestId("tree-doc-08")).toContainText("reread");
   await expect(page.getByTestId("tree-doc-08")).toContainText(
     "amendment touches 2.2",

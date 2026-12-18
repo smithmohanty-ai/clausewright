@@ -1,0 +1,16 @@
+{
+  "doc_id": "doc-25",
+  "doc_type": "supply_agreement",
+  "trap": "longhand_date",
+  "fields": {
+    "supplier": "Quarry Lane Fasteners Inc.",
+    "effective_date": "2026-10-04",
+    "initial_term_months": 24,
+    "governing_law": "Illinois",
+    "auto_renewal": true,
+    "renewal_notice_days": 90,
+    "payment_terms_days": 30,
+    "liability_cap_usd": 250000
+  },
+  "expect_review": []
+}

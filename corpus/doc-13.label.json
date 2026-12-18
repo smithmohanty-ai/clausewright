@@ -1,0 +1,18 @@
+{
+  "doc_id": "doc-13",
+  "doc_type": "supply_agreement",
+  "trap": "scanned_page",
+  "fields": {
+    "supplier": "Ostrander Cold Chain Inc.",
+    "effective_date": "2026-08-26",
+    "initial_term_months": 12,
+    "governing_law": "Delaware",
+    "auto_renewal": true,
+    "renewal_notice_days": 90,
+    "payment_terms_days": 60,
+    "liability_cap_usd": 500000
+  },
+  "expect_review": [
+    "liability_cap_usd"
+  ]
+}

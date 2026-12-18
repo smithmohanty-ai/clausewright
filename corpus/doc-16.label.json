@@ -1,0 +1,16 @@
+{
+  "doc_id": "doc-16",
+  "doc_type": "supply_agreement",
+  "trap": "plain",
+  "fields": {
+    "supplier": "Tamsin Ridge Logistics Inc.",
+    "effective_date": "2026-05-07",
+    "initial_term_months": 36,
+    "governing_law": "Delaware",
+    "auto_renewal": true,
+    "renewal_notice_days": 60,
+    "payment_terms_days": 60,
+    "liability_cap_usd": 750000
+  },
+  "expect_review": []
+}

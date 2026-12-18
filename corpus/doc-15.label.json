@@ -1,0 +1,19 @@
+{
+  "doc_id": "doc-15",
+  "doc_type": "supply_agreement",
+  "trap": "unreadable_page",
+  "fields": {
+    "supplier": "Quarry Lane Fasteners Inc.",
+    "effective_date": "2026-01-31",
+    "initial_term_months": 12,
+    "governing_law": "Texas",
+    "auto_renewal": true,
+    "renewal_notice_days": 90,
+    "payment_terms_days": 45,
+    "liability_cap_usd": 750000
+  },
+  "expect_review": [
+    "payment_terms_days",
+    "liability_cap_usd"
+  ]
+}

@@ -1,0 +1,16 @@
+{
+  "doc_id": "doc-19",
+  "doc_type": "supply_agreement",
+  "trap": "no_auto_renewal",
+  "fields": {
+    "supplier": "Marlow Bay Plastics Inc.",
+    "effective_date": "2026-06-23",
+    "initial_term_months": 36,
+    "governing_law": "Delaware",
+    "auto_renewal": false,
+    "renewal_notice_days": null,
+    "payment_terms_days": 30,
+    "liability_cap_usd": 500000
+  },
+  "expect_review": []
+}

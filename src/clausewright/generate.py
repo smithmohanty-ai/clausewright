@@ -3,13 +3,17 @@
 Every company and figure is invented. Fernhill Supply Co. is always the buyer.
 Each document carries the traps that real agreements carry: numbers written only in
 words, terms in years, a liability cap that points at another section, amendments
-that change an earlier clause, and dates written out longhand.
+that change an earlier clause, and dates written out longhand. From document 11 on they
+also carry what scanned and paginated files do to text: a clause split by a page break,
+two amendments to one clause, a page that came from OCR, a figure that disagrees with
+its words, and a page with no text layer at all.
 """
 
 from __future__ import annotations
 
 import json
 import random
+import re
 from dataclasses import dataclass, field
 from datetime import date, timedelta
 from pathlib import Path
@@ -32,7 +36,8 @@ SUPPLIERS = [
 ]
 STATES = ["Delaware", "New York", "Illinois", "Ohio", "Texas", "Oregon"]
 
-# One trap per document, so every failure mode appears at least once in ten documents.
+# One trap per document. The first ten documents carry the phase 1 traps, the next five the
+# paginated and scanned traps; documents 16 to 25 repeat the cycle with other figures.
 TRAPS = [
     "plain",
     "term_in_years",
@@ -44,7 +49,23 @@ TRAPS = [
     "amended_notice",
     "cap_formula",
     "longhand_date",
+    "split_clause",
+    "two_amendments",
+    "scanned_page",
+    "figure_conflict",
+    "unreadable_page",
 ]
+
+# Fields a person must see, by trap: the pipeline is right to send these to review.
+EXPECT_REVIEW = {
+    "cap_formula": ["liability_cap_usd"],
+    "scanned_page": ["liability_cap_usd"],
+    "figure_conflict": ["payment_terms_days"],
+    "unreadable_page": ["payment_terms_days", "liability_cap_usd"],
+}
+
+# What OCR does to digits on the scanned page.
+OCR = str.maketrans({"0": "O", "1": "l", "5": "S"})
 
 FIELDS = [
     "supplier",
@@ -103,6 +124,14 @@ def make_spec(seed: int, index: int) -> Spec:
     elif trap == "amended_notice":
         extra["original_notice_days"] = notice_days
         notice_days = {30: 60, 60: 90, 90: 120}[notice_days]
+    elif trap == "two_amendments":
+        extra["original_payment_days"] = payment_days
+        extra["middle_payment_days"] = {30: 45, 45: 60, 60: 75}[payment_days]
+        payment_days = extra["middle_payment_days"] + 15
+    elif trap == "figure_conflict":
+        # The words say one thing and the figure another; the label keeps the words,
+        # but the case is a person's call.
+        extra["figure_days"] = {30: 60, 45: 54, 60: 90}[payment_days]
 
     return Spec(
         doc_id=f"doc-{index + 1:02d}",
@@ -148,6 +177,8 @@ def render(spec: Spec) -> str:
 
     paid_days = spec.extra.get("original_payment_days", spec.payment_days)
     payment = to_words(paid_days) if t == "payment_in_words" else legal_number(paid_days)
+    if t == "figure_conflict":
+        payment = f"{to_words(paid_days)} ({spec.extra['figure_days']})"
 
     if t == "cap_cross_reference":
         cap = (
@@ -207,6 +238,23 @@ def render(spec: Spec) -> str:
         "7.2 This Agreement is the entire agreement between the parties.",
     ]
 
+    if t == "two_amendments":
+        first = legal_number(spec.extra["original_payment_days"]) + " days"
+        middle = legal_number(spec.extra["middle_payment_days"]) + " days"
+        final = legal_number(spec.payment_days) + " days"
+        lines += [
+            "",
+            "AMENDMENT NO. 1",
+            f"A1.1 Effective {legal_date(spec.effective + timedelta(days=90))}, the parties "
+            "amend the Agreement as follows.",
+            f'A1.2 Section 4.2 is amended by replacing "{first}" with "{middle}".',
+            "",
+            "AMENDMENT NO. 2",
+            f"A2.1 Effective {legal_date(spec.effective + timedelta(days=200))}, the parties "
+            "amend the Agreement as follows.",
+            f'A2.2 Section 4.2 is amended by replacing "{middle}" with "{final}".',
+        ]
+
     if t in ("amended_payment", "amended_notice"):
         amend_on = legal_date(spec.effective + timedelta(days=120))
         if t == "amended_payment":
@@ -232,7 +280,37 @@ def render(spec: Spec) -> str:
         f"{BUYER}  By: ____________  Title: Director of Procurement",
         "",
     ]
-    return "\n".join(lines)
+    return "\n".join(_paginate(lines, t))
+
+
+def _paginate(lines: list[str], trap: str) -> list[str]:
+    """Apply what a paginated or scanned file does to the text, for the page traps."""
+    if trap not in ("split_clause", "scanned_page", "unreadable_page"):
+        return lines
+    start = lines.index("4. PAYMENT")
+    end = lines.index("6. GOVERNING LAW")
+    head, page2, tail = lines[:start], lines[start:end], lines[end:]
+    if trap == "split_clause":
+        i = next(n for n, ln in enumerate(page2) if ln.startswith("4.2 "))
+        clause = page2[i]
+        cut = clause.index(" within ") + len(" within")
+        page2[i : i + 1] = [clause[:cut], "", "Page 1 of 2", "", clause[cut + 1 :]]
+        return head + page2 + tail
+    if trap == "scanned_page":
+        marker = "[Page 2: scanned image, text from OCR]"
+        page2 = [_ocr(ln) for ln in page2]
+        return head + [marker, ""] + page2 + ["[Page 3: text layer]", ""] + tail
+    marker = "[Page 2: rotated scan, no text layer]"
+    return head + [marker, ""] + tail
+
+
+def _ocr(line: str) -> str:
+    """OCR misreads digits inside figures and amounts; words and clause numbers survive."""
+
+    def fix(m: re.Match) -> str:
+        return m.group(0).translate(OCR)
+
+    return re.sub(r"\(\d+\)|\$[\d,]+", fix, line)
 
 
 def label(spec: Spec) -> dict:
@@ -250,10 +328,11 @@ def label(spec: Spec) -> dict:
             "payment_terms_days": spec.payment_days,
             "liability_cap_usd": spec.cap_usd,
         },
+        "expect_review": EXPECT_REVIEW.get(spec.trap, []),
     }
 
 
-def generate(out_dir: Path, seed: int = 7, count: int = 10) -> list[Path]:
+def generate(out_dir: Path, seed: int = 7, count: int = 25) -> list[Path]:
     """Write doc-NN.txt and doc-NN.label.json pairs. Same seed, same bytes."""
     out_dir.mkdir(parents=True, exist_ok=True)
     written = []

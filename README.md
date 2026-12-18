@@ -32,6 +32,35 @@ uv run clausewright show doc-05       # the ledger trail for one agreement
 
 `scripts/demo.sh` runs the 60-second demo, pausing before each step.
 
+## Test console
+
+A local page with three tabs, for checking the build and keeping evidence of a run:
+
+```sh
+uv run clausewright console                                    # opens http://127.0.0.1:8765/
+uv run --group shots python scripts/capture_screenshots.py   # refresh the PNGs below
+```
+
+| Tab     | What it does                                                                                                                                                  |
+| ------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| Tests   | Runs the pytest suite and shows every case by file with status, time and failure detail. **Run eval** runs the baseline comparison and shows it as a table. Earlier runs stay selectable.                              |
+| Record  | Runs the demo steps in a scratch folder (the checkout is never touched) and keeps each step's command, output, exit code, timing and changed files. Step through a recording or play it back. |
+| Images  | Lists the PNGs in `docs/img` and recaptures the three tabs with a headless browser, so the screenshots here match the current build.                          |
+
+A Playwright browser test drives the same page end to end (runs the suite, records a run and plays it back, opens the images) and saves a video of the session to `.clausewright/console/videos/`:
+
+```sh
+BROWSER_TESTS=1 uv run --group shots pytest tests/browser -v
+```
+
+CI runs it in a separate `browser` job and keeps the video as a build artifact.
+
+Results and recordings are kept in `.clausewright/console/`, which git ignores. The server listens on 127.0.0.1 only and runs a fixed set of commands; it takes no command text from the page. Screenshots use the installed Chrome, or Playwright's Chromium after `uv run --group shots playwright install chromium`.
+
+| Tests | Record |
+| ----- | ------ |
+| ![Tests tab](docs/img/console-tests.png) | ![Record tab](docs/img/console-record.png) |
+
 ## How it works
 
 User journey, flows, state and architecture diagrams, with a storyboard: [docs/diagrams](docs/diagrams/README.md).

@@ -148,6 +148,12 @@ def cmd_show(args) -> None:
         print(f"  {f['field']:<22}{value!s:<30}{f['status']:<20}{f['clause_id'] or '':<6}{flag}")
 
 
+def cmd_console(args) -> None:
+    from .console import main as console_main
+
+    console_main(port=args.port, open_browser=not args.no_open)
+
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(prog="clausewright", description=f"{NAME}: {__doc__}")
     sub = parser.add_subparsers(dest="cmd", required=True)
@@ -179,6 +185,11 @@ def main(argv: list[str] | None = None) -> None:
     sub.add_parser("fields", help="list the fields extracted").set_defaults(
         fn=lambda a: print("\n".join(FIELDS))
     )
+
+    k = sub.add_parser("console", help="local page to run tests, record a run, capture images")
+    k.add_argument("--port", type=int, default=8765)
+    k.add_argument("--no-open", action="store_true", help="do not open a browser")
+    k.set_defaults(fn=cmd_console)
 
     args = parser.parse_args(argv)
     args.fn(args)

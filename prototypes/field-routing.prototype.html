@@ -1,0 +1,166 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>PROTOTYPE: where one contract field ends up</title>
+<style>
+  :root { --accent: #7c3aed; --ink: #18181b; --muted: #71717a; --line: #e4e4e7; --bg: #fafafa; }
+  * { box-sizing: border-box; }
+  body { font: 15px/1.5 system-ui, sans-serif; color: var(--ink); background: var(--bg); margin: 0 auto; padding: 32px; max-width: 1100px; }
+  h1 { font-size: 22px; margin: 0 0 4px; }
+  .tag { display: inline-block; font-size: 11px; letter-spacing: .06em; text-transform: uppercase; background: #fef3c7; color: #92400e; padding: 2px 8px; border-radius: 99px; }
+  .question { background: #fff; border: 1px solid var(--line); border-left: 4px solid var(--accent); padding: 12px 16px; margin: 16px 0 24px; border-radius: 6px; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+  section { background: #fff; border: 1px solid var(--line); border-radius: 8px; padding: 16px 20px; }
+  h2 { font-size: 13px; text-transform: uppercase; letter-spacing: .06em; color: var(--muted); margin: 0 0 12px; }
+  dl { display: grid; grid-template-columns: 170px 1fr; gap: 6px 12px; margin: 0; } dt { color: var(--muted); } dd { margin: 0; font-weight: 500; }
+  .changed { background: #ede9fe; border-radius: 4px; padding: 0 4px; }
+  .chip { display: inline-block; padding: 1px 10px; border-radius: 99px; font-size: 13px; font-weight: 600; }
+  .accepted, .resolved { background: #d1fae5; color: #065f46; } .review { background: #fef3c7; color: #92400e; }
+  .reviewed { background: #e0f2fe; color: #075985; } .extracting { background: #f4f4f5; color: #52525b; }
+  button { font: inherit; border: 1px solid var(--line); background: #fff; padding: 6px 12px; border-radius: 6px; cursor: pointer; margin: 0 6px 6px 0; }
+  button:hover { border-color: var(--accent); } button.on { background: #ede9fe; border-color: var(--accent); }
+  .tabs button.active { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .msg { margin-top: 10px; padding: 8px 12px; border-radius: 6px; background: #f4f4f5; } .msg.refused { background: #fee2e2; color: #991b1b; }
+  ol { padding-left: 20px; } li.done button { opacity: .45; } li.next button { border-color: var(--accent); }
+  .path { font-size: 14px; } .path div { padding: 2px 0; }
+</style>
+</head>
+<body>
+<span class="tag">Prototype, throwaway</span>
+<h1>Where one contract field ends up</h1>
+<div class="question">
+  <strong>Question.</strong> A field (say, payment terms) is read fast. Some signals let a targeted re-read settle it;
+  others mean a person must look whatever the re-read says. A reviewer can then accept or correct.
+  <em>Is the split between "re-read can settle it" and "always a person" right? And should a reviewer's correction
+  be checked against the contract text like any reader's answer, or trusted as written?</em>
+</div>
+
+<script>
+/* ---- the logic: a pure reducer, liftable into pipeline.py ------------------- */
+// Signals a re-read can settle, and signals that always need a person.
+const SETTLE = ["low confidence", "amendment touches the clause", "clause is on an OCR page"];
+const PERSON = ["words and figure disagree", "page has no text layer", "cap is a formula"];
+function initial(checkCorrections) {
+  return { stage: "extracting", signals: [], reread: "not run", value: 45, firstValue: 45,
+           wordsConfirm: true, inText: true, reviews: [], checkCorrections, path: ["Fast read: 45 days"] };
+}
+function route(s) {
+  const flagged = s.signals.length > 0;
+  if (!flagged) return { stage: "accepted", why: "no signals" };
+  const person = s.signals.filter(x => PERSON.includes(x));
+  if (person.length) return { stage: "review", why: `always a person: ${person.join(", ")}` };
+  if (s.reread === "not run") return { stage: "flagged", why: `re-read needed: ${s.signals.join(", ")}` };
+  if (s.reread === "every reader down") return { stage: "review", why: "re-read failed on every reader" };
+  if (s.reread === "unsure") return { stage: "review", why: "re-read still unsure" };
+  if (!s.inText) return { stage: "review", why: "value not found in the contract text" };
+  if (s.signals.includes("clause is on an OCR page") && !s.wordsConfirm) return { stage: "review", why: "OCR figure with no words to confirm it" };
+  return { stage: "resolved", why: "re-read settled it" };
+}
+function reduce(s, a) {
+  const n = { ...s, refused: null, path: [...s.path] };
+  const locked = ["accepted", "resolved", "review", "reviewed"].includes(s.stage) && s.stage !== "extracting";
+  if (a.type === "signal") {
+    if (s.stage !== "extracting") return { ...s, refused: "Signals come from the fast read; the field has moved on." };
+    n.signals = s.signals.includes(a.signal) ? s.signals.filter(x => x !== a.signal) : [...s.signals, a.signal];
+    n.path.push(`Signal: ${a.signal}`); return n;
+  }
+  if (a.type === "flag") {
+    if (s.stage !== "extracting") return { ...s, refused: "Already routed." };
+    const r = route(n); n.stage = r.stage; n.why = r.why; n.path.push(`Routed: ${r.stage} (${r.why})`); return n;
+  }
+  if (a.type === "reread") {
+    if (s.stage !== "flagged") return { ...s, refused: "A re-read only runs on a flagged field, and only once." };
+    n.reread = a.outcome; if (a.value !== undefined) n.value = a.value;
+    n.inText = a.inText ?? true; n.wordsConfirm = a.wordsConfirm ?? true;
+    const r = route(n); n.stage = r.stage; n.why = r.why;
+    n.path.push(`Re-read (${a.outcome}${a.value !== undefined ? `, read ${a.value}` : ""}): ${r.stage}, ${r.why}`); return n;
+  }
+  if (a.type === "review") {
+    if (!["review", "accepted", "resolved", "reviewed"].includes(s.stage)) return { ...s, refused: "Nothing to review yet." };
+    if (a.action === "correct" && s.checkCorrections && !a.inText)
+      return { ...s, refused: `Correction to ${a.value} refused: that figure is not in the contract text. Add a note and an override to force it.` };
+    n.reviews = [...s.reviews, a.action === "accept" ? `accepted ${s.value}` : `corrected ${s.value} → ${a.value}`];
+    if (a.action === "correct") n.value = a.value;
+    n.stage = "reviewed"; n.why = "a person decided"; n.path.push(`Reviewer ${a.action === "accept" ? "accepted" : `corrected to ${a.value}`} (extraction ${s.firstValue} kept in the ledger)`);
+    return n;
+  }
+  return s;
+}
+</script>
+
+<div class="grid">
+  <section>
+    <h2>The field: payment terms</h2>
+    <dl id="state"></dl>
+    <div id="msg" class="msg"></div>
+    <label style="display:block;margin-top:10px;color:var(--muted)">Reviewer corrections:
+      <select id="policy"><option value="trust">trusted as written</option><option value="check">checked against the text</option></select></label>
+    <h2 style="margin-top:16px">Path so far</h2>
+    <div class="path" id="path"></div>
+  </section>
+  <section>
+    <h2>Signals from the fast read</h2>
+    <div id="signals"></div>
+    <h2 style="margin-top:12px">Then</h2>
+    <div id="free"></div>
+  </section>
+</div>
+<section style="margin-top:24px">
+  <h2>Walkthroughs</h2>
+  <div class="tabs" id="tabs"></div>
+  <p id="desc"></p>
+  <ol id="steps"></ol>
+</section>
+
+<script>
+const ACTIONS = [
+  ["Route the field", { type: "flag" }],
+  ["Re-read: confident, reads 60", { type: "reread", outcome: "confident", value: 60 }],
+  ["Re-read: confident, but 37 is nowhere in the text", { type: "reread", outcome: "confident", value: 37, inText: false }],
+  ["Re-read: confident on OCR figure, no words", { type: "reread", outcome: "confident", value: 500000, wordsConfirm: false }],
+  ["Re-read: still unsure", { type: "reread", outcome: "unsure" }],
+  ["Re-read: hosted reader times out, local reader also down", { type: "reread", outcome: "every reader down" }],
+  ["Reviewer accepts", { type: "review", action: "accept" }],
+  ["Reviewer corrects to 30 (in the text)", { type: "review", action: "correct", value: 30, inText: true }],
+  ["Reviewer corrects to 90 (not in the text)", { type: "review", action: "correct", value: 90, inText: false }],
+];
+const SIGNALS = [...SETTLE, ...PERSON];
+const SCENARIOS = [
+  { name: "Clean field", desc: "No signals: accepted straight from the fast read.", steps: [["a", 0]] },
+  { name: "Amendment, settled by re-read", desc: "The clause was amended; the re-read applies the amendment and reads 60.", steps: [["s", 1], ["a", 0], ["a", 1]] },
+  { name: "Re-read invents a number", desc: "The re-read is confident but returns 37, which the contract never states. It must not be accepted.", steps: [["s", 0], ["a", 0], ["a", 2]] },
+  { name: "Words and figure disagree", desc: "\"thirty (60) days\": no re-read can settle which one the parties meant. Straight to a person.", steps: [["s", 3], ["a", 0], ["a", 7]] },
+  { name: "Reviewer types a wrong figure", desc: "Switch the policy to 'checked against the text' first, then run this. Which behaviour do you want?", steps: [["s", 3], ["a", 0], ["a", 8]] },
+  { name: "OCR page", desc: "The re-read repairs $SOO,OOO to 500,000, but no words confirm it, so a person checks.", steps: [["s", 2], ["a", 0], ["a", 3], ["a", 6]] },
+];
+let state, prev, active = 0, stepIx = 0;
+const LABELS = { stage: "Where it is", value: "Value", firstValue: "Fast-read value", reread: "Re-read", why: "Why", reviews: "Reviews" };
+function fmt(k, v) { if (k === "stage") return `<span class="chip ${v === "flagged" ? "review" : v}">${v}</span>`; if (Array.isArray(v)) return v.length ? v.join("; ") : "none"; return v ?? ""; }
+function render() {
+  document.getElementById("state").innerHTML = Object.keys(LABELS).map(k =>
+    `<dt>${LABELS[k]}</dt><dd class="${prev && JSON.stringify(prev[k]) !== JSON.stringify(state[k]) ? "changed" : ""}">${fmt(k, state[k])}</dd>`).join("");
+  const m = document.getElementById("msg"); m.className = "msg" + (state.refused ? " refused" : "");
+  m.textContent = state.refused || (state.stage === "extracting" ? "Pick signals, then route the field." : "");
+  document.getElementById("path").innerHTML = state.path.map(p => `<div>• ${p}</div>`).join("");
+  document.getElementById("signals").innerHTML = SIGNALS.map((x, i) =>
+    `<button class="${state.signals.includes(x) ? "on" : ""}" onclick="sig(${i})">${x}${PERSON.includes(x) ? " ⚑" : ""}</button>`).join("") +
+    `<div style="font-size:13px;color:var(--muted)">⚑ always goes to a person</div>`;
+  document.getElementById("free").innerHTML = ACTIONS.map(([l], i) => `<button onclick="act(${i})">${l}</button>`).join("");
+  const sc = SCENARIOS[active];
+  document.getElementById("tabs").innerHTML = SCENARIOS.map((s, i) => `<button class="${i === active ? "active" : ""}" onclick="pick(${i})">${s.name}</button>`).join("");
+  document.getElementById("desc").textContent = sc.desc;
+  document.getElementById("steps").innerHTML = sc.steps.map(([t, i], j) =>
+    `<li class="${j < stepIx ? "done" : j === stepIx ? "next" : ""}"><button onclick="step(${j})" ${j !== stepIx ? "disabled" : ""}>${t === "s" ? "Signal: " + SIGNALS[i] : ACTIONS[i][0]}</button></li>`).join("");
+}
+function apply(a) { prev = state; const n = reduce(state, a); state = n.refused ? { ...state, refused: n.refused } : n; render(); }
+function act(i) { apply(ACTIONS[i][1]); }
+function sig(i) { apply({ type: "signal", signal: SIGNALS[i] }); }
+function reset() { state = initial(document.getElementById("policy").value === "check"); prev = null; }
+function pick(i) { active = i; stepIx = 0; reset(); render(); }
+function step(j) { if (j !== stepIx) return; const [t, i] = SCENARIOS[active].steps[j]; t === "s" ? sig(i) : act(i); stepIx++; render(); }
+document.getElementById("policy").onchange = () => pick(active);
+reset(); render();
+</script>
+</body>
+</html>

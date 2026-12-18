@@ -19,3 +19,15 @@ Run `uv run pytest -q` (offline, under a second) or `uv run clausewright compare
 | Re-read ablation | all | with re-reads off, all 8 flags go to review, 0 escaped | `test_no_reread_sends_flags_to_review` |
 | Baseline | all | single pass lets wrong payment terms through | `test_baseline_lets_errors_through` |
 | Reproducible corpus | all | same seed gives the same bytes as the committed corpus | `test_committed_corpus_matches_generator` |
+
+## Phase 2: review screen
+
+Browser tests run the real pipeline into a fresh ledger and drive the built page (`pnpm -C ui test:e2e`); API tests are in `tests/test_api.py`.
+
+| Case | Check | Test |
+| --- | --- | --- |
+| W2-1 API | jobs, job tree, document view; localhost only, other origins and hosts refused, review needs its header | `test_http_round_trip`, `test_another_origin_is_refused`, `test_post_needs_the_review_header` |
+| W2-2 Field to clause | click a field, its clause highlights | `review.spec.ts` "W2-2", `test_every_field_points_at_a_clause_line_in_the_text` |
+| W2-3 / DOC-07 Flags panel | re-read visible with fast-pass and re-read values | `review.spec.ts` "W2-3 / DOC-07", `test_doc_07_reread_shows_before_and_after` |
+| W2-4 Corrections | correction appended as a review, extraction kept, reviews append-only | `review.spec.ts` "W2-4", `test_correction_is_appended_and_the_extraction_is_kept`, `test_reviews_cannot_be_edited_or_deleted` |
+| W2-5 Job tree | every document, subtask, status and cost | `review.spec.ts` "W2-5", `test_job_tree_lists_every_document_with_cost_and_subtasks` |

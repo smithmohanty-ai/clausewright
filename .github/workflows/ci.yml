@@ -21,6 +21,36 @@ jobs:
       - name: Test (offline, recorded replies, no API keys)
         run: uv run pytest -q
 
+  web:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+      - name: Install uv
+        run: python -m pip install uv
+      - name: Sync
+        run: uv sync --locked
+      - uses: pnpm/action-setup@v4
+        with:
+          version: 12
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 24
+          cache: pnpm
+          cache-dependency-path: ui/pnpm-lock.yaml
+      - name: Build and test the review screen against a fresh ledger
+        working-directory: ui
+        run: |
+          pnpm install --frozen-lockfile
+          pnpm lint
+          pnpm build
+          pnpm exec playwright install --with-deps chromium
+          pnpm test:e2e
+        env:
+          CI: "true"
+
   browser:
     runs-on: ubuntu-latest
     steps:

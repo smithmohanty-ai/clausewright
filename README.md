@@ -32,6 +32,23 @@ uv run clausewright show doc-05       # the ledger trail for one agreement
 
 `scripts/demo.sh` runs the 60-second demo, pausing before each step.
 
+## Review screen
+
+A per-document screen over the job ledger. The contract is on the left with every clause numbered; the extracted fields are on the right, each tied to its source clause. Click a field and its clause lights up. The flags panel lists every low-confidence field with its reason, and for re-read fields the fast-pass value and confidence beside the re-read value. A reviewer can accept or correct any field: the decision is appended to a `reviews` table (SQLite triggers refuse updates and deletes) and the extracted value is never overwritten. The Job tree tab shows job, documents and subtasks with status, tokens, estimated cost and time.
+
+```sh
+uv run clausewright run                        # a job to review
+cd ui && pnpm install && pnpm build && cd ..   # once
+uv run clausewright serve                      # http://127.0.0.1:8771/
+uv run clausewright show doc-09                # trail now ends with the appended reviews
+```
+
+The API binds 127.0.0.1, refuses other Host headers, other origins and cross-site requests, and accepts a review only as JSON with an `X-Clausewright-Review` header.
+
+![Correcting the formula cap](docs/img/review-correction.png)
+![Re-read with before and after values](docs/img/review-reread.png)
+![Job tree](docs/img/review-job-tree.png)
+
 ## Test console
 
 A local page with three tabs, for checking the build and keeping evidence of a run:
@@ -99,9 +116,9 @@ The readers in phase 1 are deterministic, so the demo and CI run offline with no
 
 Evals and the case for each trap: `docs/evals.md`. Decisions: `docs/decisions/`.
 
-## Not in phase 1
+## Not built yet
 
-More document types, real files and OCR, a hosted reader, a per-document review screen (phase 2), 25 or more labelled agreements and a small against large reader comparison (phase 3).
+More document types, real files and OCR, a hosted reader, 25 or more labelled agreements and a small against large reader comparison (phase 3).
 
 ## License
 

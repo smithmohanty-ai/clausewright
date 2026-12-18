@@ -146,6 +146,22 @@ def cmd_show(args) -> None:
         value = json.loads(f["value_json"])
         flag = f"  <- {f['flag_reason']}" if f["flag_reason"] else ""
         print(f"  {f['field']:<22}{value!s:<30}{f['status']:<20}{f['clause_id'] or '':<6}{flag}")
+    reviews = ledger.reviews(job, args.doc_id)
+    if reviews:
+        print("\nreviews (appended; the fields above are unchanged)")
+        for r in reviews:
+            note = f"  ({r['note']})" if r["note"] else ""
+            print(
+                f"  #{r['review_id']} {r['field']:<22}{r['action']:<8}"
+                f"{json.loads(r['previous_json'])!s} -> {json.loads(r['value_json'])!s}"
+                f"  by {r['reviewer']} at {r['at']}{note}"
+            )
+
+
+def cmd_serve(args) -> None:
+    from .api import serve
+
+    serve(args.ledger, port=args.port)
 
 
 def cmd_console(args) -> None:
@@ -181,6 +197,10 @@ def main(argv: list[str] | None = None) -> None:
     s.add_argument("doc_id")
     s.add_argument("--job", type=int)
     s.set_defaults(fn=cmd_show)
+
+    sv = sub.add_parser("serve", parents=[common], help="review screen on 127.0.0.1")
+    sv.add_argument("--port", type=int, default=8771)
+    sv.set_defaults(fn=cmd_serve)
 
     sub.add_parser("fields", help="list the fields extracted").set_defaults(
         fn=lambda a: print("\n".join(FIELDS))

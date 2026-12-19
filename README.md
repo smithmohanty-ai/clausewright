@@ -36,7 +36,7 @@ uv run clausewright show doc-05       # the ledger trail for one agreement
 
 ## Review screen
 
-A per-document screen over the job ledger. The contract is on the left with every clause numbered; the extracted fields are on the right, each tied to its source clause. Click a field and its clause lights up. The flags panel lists every low-confidence field with its reason, and for re-read fields the fast-pass value and confidence beside the re-read value. A reviewer can accept or correct any field: the decision is appended to a `reviews` table (SQLite triggers refuse updates and deletes) and the extracted value is never overwritten. The Job tree tab shows job, documents and subtasks with status, tokens, estimated cost and time.
+A per-document screen over the job ledger. The contract is on the left with every clause numbered; the extracted fields are on the right, each tied to its source clause. Click a field and its clause lights up. The flags panel lists every low-confidence field with its reason, and for re-read fields the fast-pass value and confidence beside the re-read value. A reviewer can accept or correct any field. A correction is checked like any reader's answer: a figure the contract never states is refused unless the reviewer ticks override and writes a note saying where it comes from. The decision is appended to a `reviews` table (SQLite triggers refuse updates and deletes) and the extracted value is never overwritten. The Job tree tab shows job, documents and subtasks with status, tokens, estimated cost and time.
 
 ```sh
 uv run clausewright run                        # a job to review

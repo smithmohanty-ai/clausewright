@@ -59,7 +59,7 @@ A value whose evidence is in its clause and states that value.
 _Avoid_: verified, supported, cited
 
 **Words-vs-figure conflict**:
-A clause that states one number in words and another in figures.
+A clause that states one number in words and another in figures. Always decided by a person.
 _Avoid_: mismatch, discrepancy
 
 ## Outcomes
@@ -69,6 +69,10 @@ A field taken from the fast read with no flag.
 
 **Resolved**:
 A flagged field the re-read settled.
+
+**Override**:
+A reviewer's correction to a value the contract does not state, recorded with a note saying where it comes from.
+_Avoid_: force, manual value
 
 **Review**:
 The queue of fields a person must decide.

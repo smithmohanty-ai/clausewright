@@ -61,19 +61,23 @@ test("W2-4: a correction is appended to the ledger and the original is kept", as
   await expect(page.getByTestId("value-liability_cap_usd")).toHaveText("none");
 
   await page.getByTestId("correct-liability_cap_usd").click();
+  // A figure the contract never states is refused, like any reader's answer.
   await page.getByTestId("input-liability_cap_usd").fill("$1,000,000");
+  await page.getByTestId("save-liability_cap_usd").click();
+  await expect(row).toContainText("not stated in the contract");
+  await page.getByTestId("input-liability_cap_usd").fill("$750,000");
   await page
-    .getByLabel("Note")
-    .fill("clause 5.1: greater of fees paid or $1,000,000");
+    .getByLabel("Note", { exact: true })
+    .fill("clause 5.1: greater of $750,000 and annual fees");
   await page.getByTestId("save-liability_cap_usd").click();
 
   await expect(page.getByTestId("value-liability_cap_usd")).toHaveText(
-    "1,000,000",
+    "750,000",
   );
   await expect(row).toContainText("corrected");
   await expect(row).toContainText("Extracted value none is kept in the ledger");
   await expect(page.getByTestId("history-liability_cap_usd")).toContainText(
-    "correct none → 1,000,000",
+    "correct none → 750,000",
   );
   await expect(page.getByTestId("doc-doc-09")).not.toContainText("to review");
   await shot(page, "review-correction.png");
@@ -84,7 +88,7 @@ test("W2-4: a correction is appended to the ledger and the original is kept", as
     (f: { field: string }) => f.field === "liability_cap_usd",
   );
   expect(cap.value).toBeNull();
-  expect(cap.effective.value).toBe(1000000);
+  expect(cap.effective.value).toBe(750000);
   expect(cap.reviews).toHaveLength(1);
 });
 

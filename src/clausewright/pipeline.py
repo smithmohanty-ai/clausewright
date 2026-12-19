@@ -25,14 +25,11 @@ from dataclasses import dataclass, field
 from importlib import resources
 from pathlib import Path
 
+from .acceptance import fast_flag, reread_verdict, reread_view
 from .readers import (
     CAREFUL,
     FAST,
     Reading,
-    confirmed_by_words,
-    figure_conflicts,
-    grounded,
-    repair_ocr,
 )
 from .segment import Document, segment
 
@@ -99,27 +96,6 @@ class Meter:
             + t_out * self.rates["output_per_million_usd"]
         ) / 1_000_000
         return t_in, t_out, cost
-
-
-def _amended_clause_text(doc: Document, clause_id: str) -> tuple[str | None, bool]:
-    """The clause with its amendments applied, and whether every amendment applied.
-
-    An amendment whose old text is not in the clause cannot be applied; the field
-    then goes to review rather than being read from the unamended text.
-    """
-    clause = doc.clause(clause_id)
-    if clause is None:
-        return None, True
-    text = clause.text
-    applied = True
-    for target, old, new in doc.amendments():
-        if target != clause_id:
-            continue
-        if old in text:
-            text = text.replace(old, new)
-        else:
-            applied = False
-    return text, applied
 
 
 class ReaderTimeout(TimeoutError):
@@ -213,29 +189,16 @@ class Supervisor:
             for name, section in manifest["fields"].items():
                 reading: Reading = FAST[name](doc.section_text(section))
                 clause_id = doc.clause_for(section, reading.evidence)
-                clause = doc.clause(clause_id) if clause_id else None
-                reason = None
-                if section not in doc.sections and doc.unreadable_pages:
-                    reason = f"{section} not in the text ({'; '.join(doc.unreadable_pages)})"
-                elif reading.confidence < threshold:
-                    reason = reading.reason or "low confidence"
-                elif clause_id in amended:
-                    reason = f"amendment touches {clause_id}"
-                elif clause is not None and clause.ocr:
-                    reason = "clause is OCR text"
-                elif clause is not None and figure_conflicts(clause.text):
-                    reason = "words and figure disagree: " + ", ".join(
-                        figure_conflicts(clause.text)
-                    )
-                elif not grounded(name, reading.value, doc.section_text(section)):
-                    # Ground against the section the reader was given, not the whole
-                    # contract: a figure stated elsewhere does not support this field.
-                    reason = "value not found in its section"
+                flag = fast_flag(doc, name, section, reading, clause_id, threshold, amended)
                 result.fields[name] = FieldResult(
-                    reading.value, "accepted", reading.confidence, clause_id, reason
+                    reading.value,
+                    "accepted",
+                    reading.confidence,
+                    clause_id,
+                    flag.reason if flag else None,
                 )
-                if reason:
-                    flagged.append((manifest, name, section, reason))
+                if flag:
+                    flagged.append((manifest, name, section, flag))
             self._record(
                 result,
                 "extract",
@@ -248,7 +211,8 @@ class Supervisor:
                 detail=f"{len(manifest['fields'])} fields",
             )
 
-        for manifest, name, section, reason in flagged:
+        for manifest, name, section, flag in flagged:
+            reason = flag.reason
             limit = manifest["max_rereads"] if self.max_rereads is None else self.max_rereads
             prior = result.fields[name]
             if limit < 1 or not doc.section_text(section):
@@ -257,38 +221,21 @@ class Supervisor:
                 continue
             t0 = time.perf_counter()
             clause_id = prior.clause_id or self._clause_for_field(doc, section, name)
-            amended, amendments_applied = (
-                _amended_clause_text(doc, clause_id) if clause_id else (None, True)
-            )
-            clause_text = amended or doc.section_text(section)
-            clause = doc.clause(clause_id) if clause_id else None
-            ocr = clause is not None and clause.ocr
-            if ocr:
-                clause_text = repair_ocr(clause_text)
+            view = reread_view(doc, section, clause_id)
             looked_up: list[str] = []
 
             def lookup(section_name: str, _seen=looked_up) -> str:
                 _seen.append(section_name)
                 return doc.section_text(section_name)
 
-            reading, failures = self._careful_read(name, clause_text, lookup)
+            reading, failures = self._careful_read(name, view.text, lookup)
             if reading is None:
                 reading = Reading(None, 0.0, reason="re-read failed: " + "; ".join(failures))
-            target_text = clause_text + "".join(doc.section_text(s) for s in looked_up)
-            ok = reading.confidence >= manifest["confidence_threshold"] and amendments_applied
-            why = reading.reason or "still unsure"
-            conflicts = figure_conflicts(clause_text)
-            if not amendments_applied:
-                why = "amendment text not found in the clause"
-            elif ok and conflicts:
-                why = "a person decides which one controls"
-                if "disagree" not in reason:
-                    why = "words and figure disagree: " + ", ".join(conflicts) + "; " + why
-                ok = False
-            elif ok and ocr and not confirmed_by_words(reading.value, clause_text):
-                ok, why = False, "OCR figure with no words to confirm it"
-            elif ok and not grounded(name, reading.value, target_text):
-                ok, why = False, "value not found in the clause or the sections it cited"
+            cited = "".join(doc.section_text(s) for s in looked_up)
+            target_text = view.text + cited
+            ok, why = reread_verdict(
+                name, reading, view, cited, manifest["confidence_threshold"], flag
+            )
             result.fields[name] = FieldResult(
                 reading.value,
                 "resolved_by_reread" if ok else "needs_review",

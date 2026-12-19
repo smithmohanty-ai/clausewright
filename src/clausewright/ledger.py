@@ -70,7 +70,10 @@ BEGIN SELECT RAISE(ABORT, 'reviews are append-only'); END;
 """
 
 # Columns added after phase 1; older ledgers get them on open.
-_ADDED = {"fields": [("first_value_json", "TEXT"), ("first_confidence", "REAL")]}
+_ADDED = {
+    "fields": [("first_value_json", "TEXT"), ("first_confidence", "REAL")],
+    "reviews": [("override", "INTEGER NOT NULL DEFAULT 0")],
+}
 
 
 class Ledger:
@@ -200,11 +203,12 @@ class Ledger:
         reviewer: str,
         note: str | None,
         at: str,
+        override: bool = False,
     ) -> int:
         """Append a reviewer decision. The extracted field row is never changed."""
         cur = self.db.execute(
             "INSERT INTO reviews (job_id, doc_id, field, action, value_json, previous_json,"
-            " reviewer, note, at) VALUES (?,?,?,?,?,?,?,?,?)",
+            " reviewer, note, at, override) VALUES (?,?,?,?,?,?,?,?,?,?)",
             (
                 job_id,
                 doc_id,
@@ -215,6 +219,7 @@ class Ledger:
                 reviewer,
                 note,
                 at,
+                int(override),
             ),
         )
         self.db.commit()

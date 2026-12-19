@@ -1,0 +1,18 @@
+{
+  "doc_id": "doc-24",
+  "doc_type": "supply_agreement",
+  "trap": "cap_formula",
+  "fields": {
+    "supplier": "Pell & Wythe Industrial Inc.",
+    "effective_date": "2026-05-26",
+    "initial_term_months": 36,
+    "governing_law": "Texas",
+    "auto_renewal": true,
+    "renewal_notice_days": 60,
+    "payment_terms_days": 30,
+    "liability_cap_usd": 568000
+  },
+  "expect_review": [
+    "liability_cap_usd"
+  ]
+}

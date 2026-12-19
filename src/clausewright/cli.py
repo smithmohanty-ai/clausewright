@@ -26,11 +26,40 @@ def _docs(corpus: Path) -> list[Path]:
     return docs
 
 
-def _run(mode: str, corpus: Path, ledger_path: Path, rates: Path, max_rereads=None):
+def _chain(reader: str):
+    """The re-read chain: a hosted reader first if asked for, the local reader always last."""
+    from .readers import CAREFUL
+
+    if reader != "hosted":
+        return [("local", CAREFUL)]
+    from .hosted import HostedReader, ReaderConfig, ReaderConfigError
+
+    try:
+        hosted = HostedReader(ReaderConfig.from_env())
+    except ReaderConfigError as exc:
+        sys.exit(str(exc))
+    return [("hosted", hosted.careful()), ("local", CAREFUL)]
+
+
+def _run(
+    mode: str,
+    corpus: Path,
+    ledger_path: Path,
+    rates: Path,
+    max_rereads=None,
+    reader: str = "local",
+    reread_timeout_s: float | None = None,
+):
     meter = Meter(load_rates(rates))
     ledger = Ledger(ledger_path)
     job = ledger.start_job(mode, str(corpus), datetime.now(UTC).isoformat(timespec="seconds"))
-    supervisor = Supervisor(load_manifests(), meter, max_rereads=max_rereads)
+    supervisor = Supervisor(
+        load_manifests(),
+        meter,
+        max_rereads=max_rereads,
+        careful=_chain(reader),
+        reread_timeout_s=reread_timeout_s,
+    )
     rows = []
     for path in _docs(corpus):
         text = path.read_text(encoding="utf-8")
@@ -97,7 +126,17 @@ def cmd_run(args) -> None:
     max_rereads = 0 if args.no_reread else None
     if args.no_reread:
         mode = "supervisor-no-reread"
-    job, rows = _run(mode, args.corpus, args.ledger, args.rates, max_rereads)
+    if args.reader == "hosted":
+        mode += "-hosted"
+    job, rows = _run(
+        mode,
+        args.corpus,
+        args.ledger,
+        args.rates,
+        max_rereads,
+        reader=args.reader,
+        reread_timeout_s=args.reread_timeout,
+    )
     _print_run(job, mode, rows)
 
 
@@ -107,7 +146,11 @@ def cmd_compare(args) -> None:
         ("baseline", {}),
         ("supervisor-no-reread", {"max_rereads": 0}),
         ("supervisor", {}),
-    ]:
+    ] + (
+        [("supervisor-hosted", {"reader": "hosted", "reread_timeout_s": args.reread_timeout})]
+        if args.reader == "hosted"
+        else []
+    ):
         job, rows = _run(mode, args.corpus, args.ledger, args.rates, **kw)
         s = Score()
         for _, sc in rows:
@@ -177,13 +220,22 @@ def main(argv: list[str] | None = None) -> None:
     g = sub.add_parser("generate", help="write synthetic agreements with labels")
     g.add_argument("--out", type=Path, default=DEFAULT_CORPUS)
     g.add_argument("--seed", type=int, default=7)
-    g.add_argument("--count", type=int, default=10)
+    g.add_argument("--count", type=int, default=25)
     g.set_defaults(fn=cmd_generate)
 
     common = argparse.ArgumentParser(add_help=False)
     common.add_argument("--corpus", type=Path, default=DEFAULT_CORPUS)
     common.add_argument("--ledger", type=Path, default=DEFAULT_LEDGER)
     common.add_argument("--rates", type=Path, default=DEFAULT_RATES)
+    common.add_argument(
+        "--reader",
+        choices=["local", "hosted"],
+        default="local",
+        help="careful reader for re-reads; hosted falls back to local (CLAUSEWRIGHT_READER_*)",
+    )
+    common.add_argument(
+        "--reread-timeout", type=float, default=None, help="seconds before a re-read falls back"
+    )
 
     r = sub.add_parser("run", parents=[common], help="extract terms and score against labels")
     r.add_argument("--baseline", action="store_true", help="single pass over the whole document")

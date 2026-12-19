@@ -284,6 +284,7 @@ function FieldRow({
     f.effective.value === null ? "" : String(f.effective.value),
   );
   const [note, setNote] = useState("");
+  const [override, setOverride] = useState(false);
   const [err, setErr] = useState<string | null>(null);
   const st = fieldStatus(f);
   const match = f.has_label
@@ -303,13 +304,19 @@ function FieldRow({
           },
           body: JSON.stringify(
             action === "correct"
-              ? { action, value: parseValue(draft), note: note || undefined }
+              ? {
+                  action,
+                  value: parseValue(draft),
+                  note: note || undefined,
+                  override: override || undefined,
+                }
               : { action, note: note || undefined },
           ),
         },
       );
       setEditing(false);
       setNote("");
+      setOverride(false);
       await onChanged();
     } catch (e) {
       setErr(String((e as Error).message ?? e));
@@ -386,6 +393,7 @@ function FieldRow({
                 >
                   #{r.review_id} {r.action} {show(JSON.parse(r.previous_json))}{" "}
                   → {show(JSON.parse(r.value_json))} · {r.reviewer} · {r.at}
+                  {r.override ? " · override" : ""}
                   {r.note ? ` · ${r.note}` : ""}
                 </li>
               ))}
@@ -407,6 +415,15 @@ function FieldRow({
                 value={note}
                 onChange={(e) => setNote(e.target.value)}
               />
+              <label className="flex items-center gap-1.5 text-[11px] text-zinc-600">
+                <input
+                  type="checkbox"
+                  data-testid={`override-${f.field}`}
+                  checked={override}
+                  onChange={(e) => setOverride(e.target.checked)}
+                />
+                Not stated in the contract: override (note required)
+              </label>
               <div className="flex gap-1.5">
                 <Button
                   size="sm"

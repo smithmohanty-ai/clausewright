@@ -88,9 +88,14 @@ def test_correction_is_appended_and_the_extraction_is_kept(ledger, tmp_path):
     before = document_view(ledger, 1, "doc-09", tmp_path)
     cap = next(f for f in before["fields"] if f["field"] == "liability_cap_usd")
     assert cap["status"] == "needs_review" and cap["value"] is None
-    record_review(
-        ledger, 1, "doc-09", "liability_cap_usd", {"action": "correct", "value": 1_000_000}
-    )
+    # The cap sits on a page with no text, so the reviewer read it from the signed copy.
+    body = {
+        "action": "correct",
+        "value": 1_000_000,
+        "override": True,
+        "note": "cap read from the signed paper copy, page 4",
+    }
+    record_review(ledger, 1, "doc-09", "liability_cap_usd", body, tmp_path)
     after = document_view(ledger, 1, "doc-09", tmp_path)
     cap = next(f for f in after["fields"] if f["field"] == "liability_cap_usd")
     assert cap["value"] is None, "the extracted value is never overwritten"
@@ -100,8 +105,8 @@ def test_correction_is_appended_and_the_extraction_is_kept(ledger, tmp_path):
     assert job_tree(ledger, 1)["documents"][8]["needs_review"] == []
 
 
-def test_reviews_cannot_be_edited_or_deleted(ledger, ledger_path):
-    record_review(ledger, 1, "doc-01", "supplier", {"action": "accept"})
+def test_reviews_cannot_be_edited_or_deleted(ledger, ledger_path, tmp_path):
+    record_review(ledger, 1, "doc-01", "supplier", {"action": "accept"}, tmp_path)
     db = sqlite3.connect(ledger_path)
     with pytest.raises(sqlite3.IntegrityError):
         db.execute("UPDATE reviews SET value_json = '\"x\"'")
@@ -120,14 +125,14 @@ def test_reviews_cannot_be_edited_or_deleted(ledger, ledger_path):
         (["accept"], "JSON object"),
     ],
 )
-def test_bad_reviews_are_refused(ledger, body, message):
+def test_bad_reviews_are_refused(ledger, body, message, tmp_path):
     with pytest.raises(ApiError, match=message):
-        record_review(ledger, 1, "doc-01", "supplier", body)
+        record_review(ledger, 1, "doc-01", "supplier", body, tmp_path)
 
 
 def test_unknown_field_or_document_is_a_404(ledger, tmp_path):
     with pytest.raises(ApiError) as e:
-        record_review(ledger, 1, "doc-01", "not_a_field", {"action": "accept"})
+        record_review(ledger, 1, "doc-01", "not_a_field", {"action": "accept"}, tmp_path)
     assert e.value.code == 404
     with pytest.raises(ApiError) as e:
         document_view(ledger, 1, "doc-99", tmp_path)
@@ -140,12 +145,16 @@ def test_http_round_trip(server):
         server,
         "POST",
         "/api/jobs/1/docs/doc-09/fields/liability_cap_usd/review",
-        {"action": "correct", "value": 500000, "note": "lesser of $500,000 or fees"},
+        {
+            "action": "correct",
+            "value": 750000,
+            "note": "clause 5.1: greater of $750,000 and fees",
+        },
     )
-    assert status == 200 and body["value"] == 500000
+    assert status == 200 and body["value"] == 750000
     status, view = _req(server, "GET", "/api/jobs/1/docs/doc-09")
     cap = next(f for f in view["fields"] if f["field"] == "liability_cap_usd")
-    assert status == 200 and cap["effective"]["value"] == 500000
+    assert status == 200 and cap["effective"]["value"] == 750000
 
 
 def test_post_needs_the_review_header(server):
@@ -191,3 +200,31 @@ def test_old_ledgers_get_the_new_columns(tmp_path):
     cols = {r[1] for r in lg.db.execute("PRAGMA table_info(fields)")}
     lg.db.close()
     assert {"first_value_json", "first_confidence"} <= cols
+
+
+def test_a_correction_must_be_stated_in_the_contract(ledger, tmp_path):
+    """Decision: a reviewer's value is checked like a reader's, with an override that
+    needs a note."""
+    view = document_view(ledger, 1, "doc-01", tmp_path)
+    text = "\n".join(line["text"] for line in view["lines"])
+    with pytest.raises(ApiError) as e:
+        record_review(
+            ledger, 1, "doc-01", "payment_terms_days", {"action": "correct", "value": 91}, tmp_path
+        )
+    assert e.value.code == 422 and "not stated in the contract" in str(e.value)
+    with pytest.raises(ApiError, match="needs a note"):
+        body = {"action": "correct", "value": 91, "override": True, "note": "trust me"}
+        record_review(ledger, 1, "doc-01", "payment_terms_days", body, tmp_path)
+    import re
+
+    stated = next(int(n) for n in re.findall(r"\((\d{1,3})\)", text) if int(n) != _current(view))
+    out = record_review(
+        ledger, 1, "doc-01", "payment_terms_days", {"action": "correct", "value": stated}, tmp_path
+    )
+    assert out["override"] is False
+
+
+def _current(view):
+    return next(f for f in view["fields"] if f["field"] == "payment_terms_days")["effective"][
+        "value"
+    ]

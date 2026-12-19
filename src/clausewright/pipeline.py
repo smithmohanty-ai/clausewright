@@ -18,12 +18,24 @@ from __future__ import annotations
 import json
 import math
 import time
+from collections.abc import Callable, Mapping
+from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import TimeoutError as FutureTimeout
 from dataclasses import dataclass, field
 from importlib import resources
 from pathlib import Path
 
-from .readers import CAREFUL, FAST, Reading
+from .acceptance import fast_flag, reread_verdict, reread_view
+from .readers import (
+    CAREFUL,
+    FAST,
+    Reading,
+)
 from .segment import Document, segment
+
+# A re-read chain: (label, field name -> reader). The first that answers wins; the local
+# careful reader is always last, so a hosted reader that times out falls back to it.
+CarefulChain = list[tuple[str, Mapping[str, Callable]]]
 
 DEFAULT_RATES = {
     "input_per_million_usd": 3.0,
@@ -86,32 +98,46 @@ class Meter:
         return t_in, t_out, cost
 
 
-def _amended_clause_text(doc: Document, clause_id: str) -> tuple[str | None, bool]:
-    """The clause with its amendments applied, and whether every amendment applied.
+class ReaderTimeout(TimeoutError):
+    pass
 
-    An amendment whose old text is not in the clause cannot be applied; the field
-    then goes to review rather than being read from the unamended text.
-    """
-    clause = doc.clause(clause_id)
-    if clause is None:
-        return None, True
-    text = clause.text
-    applied = True
-    for target, old, new in doc.amendments():
-        if target != clause_id:
-            continue
-        if old in text:
-            text = text.replace(old, new)
-        else:
-            applied = False
-    return text, applied
+
+def _call(fn: Callable, args: tuple, timeout_s: float | None):
+    if timeout_s is None:
+        return fn(*args)
+    pool = ThreadPoolExecutor(max_workers=1)
+    try:
+        return pool.submit(fn, *args).result(timeout=timeout_s)
+    except FutureTimeout:
+        raise ReaderTimeout(f"no answer in {timeout_s:g}s") from None
+    finally:
+        pool.shutdown(wait=False, cancel_futures=True)
 
 
 class Supervisor:
-    def __init__(self, manifests: list[dict], meter: Meter, max_rereads: int | None = None):
+    def __init__(
+        self,
+        manifests: list[dict],
+        meter: Meter,
+        max_rereads: int | None = None,
+        careful: CarefulChain | None = None,
+        reread_timeout_s: float | None = None,
+    ):
         self.manifests = manifests
         self.meter = meter
         self.max_rereads = max_rereads
+        self.careful: CarefulChain = careful or [("local", CAREFUL)]
+        self.reread_timeout_s = reread_timeout_s
+
+    def _careful_read(self, name: str, text: str, lookup) -> tuple[Reading | None, list[str]]:
+        """Try each reader in the chain; return the first answer and what failed before it."""
+        failures = []
+        for label, readers in self.careful:
+            try:
+                return _call(readers[name], (text, lookup), self.reread_timeout_s), failures
+            except Exception as exc:  # a reader outage never becomes a value
+                failures.append(f"{label}: {type(exc).__name__}")
+        return None, failures
 
     def _record(self, result: DocResult, step: str, text: str, n_fields: int, t0: float, **kw):
         t_in, t_out, cost = self.meter.call(text, n_fields) if text else (0, 0, 0.0)
@@ -163,16 +189,16 @@ class Supervisor:
             for name, section in manifest["fields"].items():
                 reading: Reading = FAST[name](doc.section_text(section))
                 clause_id = doc.clause_for(section, reading.evidence)
-                reason = None
-                if reading.confidence < threshold:
-                    reason = reading.reason or "low confidence"
-                elif clause_id in amended:
-                    reason = f"amendment touches {clause_id}"
+                flag = fast_flag(doc, name, section, reading, clause_id, threshold, amended)
                 result.fields[name] = FieldResult(
-                    reading.value, "accepted", reading.confidence, clause_id, reason
+                    reading.value,
+                    "accepted",
+                    reading.confidence,
+                    clause_id,
+                    flag.reason if flag else None,
                 )
-                if reason:
-                    flagged.append((manifest, name, section, reason))
+                if flag:
+                    flagged.append((manifest, name, section, flag))
             self._record(
                 result,
                 "extract",
@@ -185,30 +211,31 @@ class Supervisor:
                 detail=f"{len(manifest['fields'])} fields",
             )
 
-        for manifest, name, section, reason in flagged:
+        for manifest, name, section, flag in flagged:
+            reason = flag.reason
             limit = manifest["max_rereads"] if self.max_rereads is None else self.max_rereads
             prior = result.fields[name]
-            if limit < 1:
+            if limit < 1 or not doc.section_text(section):
+                # Nothing to re-read when the section never made it into the text.
                 prior.status = "needs_review"
                 continue
             t0 = time.perf_counter()
             clause_id = prior.clause_id or self._clause_for_field(doc, section, name)
-            amended, amendments_applied = (
-                _amended_clause_text(doc, clause_id) if clause_id else (None, True)
-            )
-            clause_text = amended or doc.section_text(section)
+            view = reread_view(doc, section, clause_id)
             looked_up: list[str] = []
 
             def lookup(section_name: str, _seen=looked_up) -> str:
                 _seen.append(section_name)
                 return doc.section_text(section_name)
 
-            reading = CAREFUL[name](clause_text, lookup)
-            target_text = clause_text + "".join(doc.section_text(s) for s in looked_up)
-            ok = reading.confidence >= manifest["confidence_threshold"] and amendments_applied
-            why = reading.reason or "still unsure"
-            if not amendments_applied:
-                why = "amendment text not found in the clause"
+            reading, failures = self._careful_read(name, view.text, lookup)
+            if reading is None:
+                reading = Reading(None, 0.0, reason="re-read failed: " + "; ".join(failures))
+            cited = "".join(doc.section_text(s) for s in looked_up)
+            target_text = view.text + cited
+            ok, why = reread_verdict(
+                name, reading, view, cited, manifest["confidence_threshold"], flag
+            )
             result.fields[name] = FieldResult(
                 reading.value,
                 "resolved_by_reread" if ok else "needs_review",
@@ -228,7 +255,8 @@ class Supervisor:
                 pass_="careful",
                 target=clause_id or section,
                 detail=f"{name}: {reason}"
-                + (f"; followed {', '.join(looked_up)}" if looked_up else ""),
+                + (f"; followed {', '.join(looked_up)}" if looked_up else "")
+                + (f"; fell back after {', '.join(failures)}" if failures else ""),
             )
 
         result.ms = (time.perf_counter() - start) * 1000

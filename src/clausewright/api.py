@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import Any
 
 from . import NAME
+from .acceptance import supported_by
 from .ledger import Ledger
 from .segment import clause_lines, segment
 
@@ -159,9 +160,14 @@ def _scalar(value: Any) -> bool:
     return value is None or isinstance(value, (str, int, float, bool)) and len(str(value)) <= 200
 
 
+MIN_OVERRIDE_NOTE = 10
+
+
 def record_review(
-    ledger: Ledger, job_id: int, doc_id: str, field: str, body: Any
+    ledger: Ledger, job_id: int, doc_id: str, field: str, body: Any, root: Path
 ) -> dict[str, Any]:
+    """Accept or correct a field. A correction must be a value the contract states, like
+    any reader's answer; a reviewer who knows better can override, with a note."""
     if not isinstance(body, dict):
         raise ApiError(400, "body must be a JSON object")
     action = body.get("action")
@@ -184,8 +190,18 @@ def record_review(
         value = body["value"]
         if value == current:
             raise ApiError(400, "the correction is the same as the current value; accept it")
+        override = body.get("override") is True
+        if override and (not note or len(note.strip()) < MIN_OVERRIDE_NOTE):
+            raise ApiError(400, "an override needs a note saying where the value comes from")
+        if not override:
+            text = _contract_text(ledger, root, job_id, doc_id)
+            if not supported_by(field, value, text):
+                raise ApiError(
+                    422,
+                    f"{value!r} is not stated in the contract; check it, or override with a note",
+                )
     else:
-        value = current
+        value, override = current, False
     review_id = ledger.add_review(
         job_id,
         doc_id,
@@ -196,8 +212,21 @@ def record_review(
         reviewer,
         note,
         datetime.now(UTC).isoformat(timespec="seconds"),
+        override=override,
     )
-    return {"review_id": review_id, "field": field, "action": action, "value": value}
+    return {
+        "review_id": review_id,
+        "field": field,
+        "action": action,
+        "value": value,
+        "override": override,
+    }
+
+
+def _contract_text(ledger: Ledger, root: Path, job_id: int, doc_id: str) -> str:
+    job = ledger.job(job_id)
+    path = _doc_path(root / job["corpus"], doc_id, ".txt") if job else None
+    return path.read_text(encoding="utf-8") if path and path.exists() else ""
 
 
 def make_handler(ledger_path: Path, root: Path, static_dir: Path | None):
@@ -282,7 +311,7 @@ def make_handler(ledger_path: Path, root: Path, static_dir: Path | None):
             except ValueError:
                 return self._json(400, {"error": "body is not JSON"})
             job, doc, field = int(m.group(1)), m.group(2), m.group(3)
-            return self._with_ledger(lambda lg: record_review(lg, job, doc, field, body))
+            return self._with_ledger(lambda lg: record_review(lg, job, doc, field, body, root))
 
         def _static(self, path: str):
             if static_dir is None:

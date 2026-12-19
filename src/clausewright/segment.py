@@ -11,6 +11,9 @@ from dataclasses import dataclass, field
 HEADING = re.compile(r"^(?:(\d+)\. ([A-Z][A-Z ]+)|(AMENDMENT NO\. \d+)|(SIGNATURES))$")
 CLAUSE = re.compile(r"^(A?\d+\.\d+) (.*)$")
 AMENDMENT = re.compile(r'Section (\d+\.\d+) is amended by replacing "(.+?)" with "(.+?)"\.')
+FOOTER = re.compile(r"^Page \d+ of \d+$")
+PAGE_MARK = re.compile(r"^\[Page (\d+): (.+)\]$")
+NUMBERED = re.compile(r"^A?\d+\.\d+$")
 
 
 @dataclass
@@ -18,6 +21,7 @@ class Clause:
     clause_id: str
     text: str
     line: int = -1  # 0-based line number in the source text, for the review screen
+    ocr: bool = False  # the clause sits on a page whose text came from OCR
 
 
 @dataclass
@@ -25,6 +29,7 @@ class Document:
     doc_id: str
     title: str
     sections: dict[str, list[Clause]] = field(default_factory=dict)
+    unreadable_pages: list[str] = field(default_factory=list)  # "page 2: rotated scan, ..."
 
     def section_text(self, name: str) -> str:
         return "\n".join(c.text for c in self.sections.get(name, []))
@@ -62,8 +67,16 @@ def segment(doc_id: str, text: str) -> Document:
     current = "PREAMBLE"
     doc.sections[current] = []
     preamble_n = 0
+    ocr = False
     for i, ln in enumerate(lines):
-        if not ln or ln == title:
+        if not ln or ln == title or FOOTER.match(ln):
+            continue
+        page = PAGE_MARK.match(ln)
+        if page:
+            kind = page.group(2)
+            ocr = "OCR" in kind
+            if "no text layer" in kind:
+                doc.unreadable_pages.append(f"page {page.group(1)}: {kind}")
             continue
         h = HEADING.match(ln)
         if h:
@@ -72,10 +85,16 @@ def segment(doc_id: str, text: str) -> Document:
             continue
         m = CLAUSE.match(ln)
         if m:
-            doc.sections[current].append(Clause(m.group(1), m.group(2), i))
-        else:
-            preamble_n += 1
-            doc.sections[current].append(Clause(f"{current[:1]}{preamble_n}", ln, i))
+            doc.sections[current].append(Clause(m.group(1), m.group(2), i, ocr))
+            continue
+        last = doc.sections[current][-1] if doc.sections[current] else None
+        if last and NUMBERED.match(last.clause_id) and not last.text.endswith((".", ":", ";")):
+            # A numbered clause cut by a page break: the rest belongs to it.
+            last.text = f"{last.text} {ln}"
+            last.ocr = last.ocr or ocr
+            continue
+        preamble_n += 1
+        doc.sections[current].append(Clause(f"{current[:1]}{preamble_n}", ln, i, ocr))
     return doc
 
 

@@ -50,6 +50,7 @@ export type Review = {
   previous_json: string;
   reviewer: string;
   note: string | null;
+  override?: number;
   at: string;
 };
 

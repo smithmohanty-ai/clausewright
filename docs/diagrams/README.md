@@ -10,7 +10,7 @@ The storyboard is the short version. The diagrams below render on GitHub as Merm
 journey
   title From a supply agreement to terms finance can use
   section Intake
-    generate writes ten synthetic agreements with labels: 4: Contracts analyst
+    generate writes 25 synthetic agreements with labels: 4: Contracts analyst
     A document that is not a supply agreement is rejected: 5: Clausewright
   section Extract
     Specialists read only the sections they own: 5: Clausewright
@@ -170,4 +170,4 @@ flowchart LR
   end
 ```
 
-Seed 7, ten agreements, 80 fields. Accuracy counts fields held for review as not correct. The same fast reader runs in all three, so the gap comes from routing, flags and re-reads.
+Seed 7, ten agreements, 80 fields (phase 1; the 25-agreement results are in the README). Accuracy counts fields held for review as not correct. The same fast reader runs in all three, so the gap comes from routing, flags and re-reads.
